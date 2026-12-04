@@ -24,6 +24,8 @@ type fake struct {
 
 func (f *fake) Check(context.Context, string) error { return nil }
 
+func (f *fake) Models(context.Context) ([]llm.ModelInfo, error) { return nil, nil }
+
 func (f *fake) Chat(ctx context.Context, req llm.Request, on func(llm.Chunk)) error {
 	f.mu.Lock()
 	f.seen = append(f.seen, req.Messages)
@@ -32,7 +34,7 @@ func (f *fake) Chat(ctx context.Context, req llm.Request, on func(llm.Chunk)) er
 		f.started <- struct{}{}
 	}
 	if f.thinks {
-		on(llm.Chunk{Thinking: true})
+		on(llm.Chunk{Thinking: "hm"})
 	}
 	for _, tok := range f.tokens {
 		on(llm.Chunk{Text: tok})
@@ -81,11 +83,11 @@ func TestAnswerIsStreamedAndSaved(t *testing.T) {
 	for _, e := range events {
 		types = append(types, e.Type)
 	}
-	if got := strings.Join(types, ","); got != "status,status,status,token,token,done" {
+	if got := strings.Join(types, ","); got != "status,status,thinking,status,token,token,done" {
 		t.Fatalf("events = %s", got)
 	}
 	msgs, _ := store.Messages(context.Background(), id)
-	if len(msgs) != 2 || msgs[0].Content != "Say hello" || msgs[1].Content != "Hello" || msgs[1].Status != storage.StatusComplete {
+	if len(msgs) != 2 || msgs[0].Content != "Say hello" || msgs[1].Content != "Hello" || msgs[1].Status != storage.StatusComplete || msgs[1].Thinking != "hm" {
 		t.Fatalf("saved: %+v", msgs)
 	}
 	conv, _ := store.Conversation(context.Background(), id)

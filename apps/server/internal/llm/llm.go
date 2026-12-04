@@ -16,6 +16,12 @@ type Message struct {
 	Content string `json:"content"`
 }
 
+type ModelInfo struct {
+	Name     string `json:"name"`
+	Size     int64  `json:"size"`
+	Thinking bool   `json:"thinking"`
+}
+
 type Request struct {
 	Model         string
 	Messages      []Message
@@ -25,11 +31,12 @@ type Request struct {
 
 type Chunk struct {
 	Text     string
-	Thinking bool
+	Thinking string
 }
 
 type Provider interface {
 	Chat(ctx context.Context, req Request, onChunk func(Chunk)) error
 
 	Check(ctx context.Context, model string) error
+	Models(ctx context.Context) ([]ModelInfo, error)
 }

@@ -21,7 +21,7 @@ func TestConversationLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.FinishMessage(ctx, answer.ID, "hi there", StatusComplete); err != nil {
+	if err := s.FinishMessage(ctx, answer.ID, "hi there", "", 0, StatusComplete); err != nil {
 		t.Fatal(err)
 	}
 
@@ -98,7 +98,7 @@ func TestConversationListHasPreviewAndStatus(t *testing.T) {
 	s.AddTurn(ctx, asked.ID, "the question", "m", "")
 	answered, _ := s.CreateConversation(ctx, "Answered")
 	_, reply, _ := s.AddTurn(ctx, answered.ID, "another question", "m", "")
-	s.FinishMessage(ctx, reply.ID, "the answer", StatusComplete)
+	s.FinishMessage(ctx, reply.ID, "the answer", "", 0, StatusComplete)
 
 	list, err := s.Conversations(ctx)
 	if err != nil {
@@ -116,5 +116,47 @@ func TestConversationListHasPreviewAndStatus(t *testing.T) {
 	}
 	if c := got[answered.ID]; c.Preview != "the answer" || c.Status != StatusComplete {
 		t.Errorf("answered conversation: %+v", c)
+	}
+}
+
+func TestSettingsAndDeleteAll(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	if v, err := s.Setting(ctx, "model"); err != nil || v != "" {
+		t.Fatalf("unset setting = %q, %v", v, err)
+	}
+	for _, v := range []string{"a", "b"} {
+		if err := s.SetSetting(ctx, "model", v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if v, _ := s.Setting(ctx, "model"); v != "b" {
+		t.Fatalf("setting = %q", v)
+	}
+
+	for i := 0; i < 3; i++ {
+		c, _ := s.CreateConversation(ctx, "t")
+		s.AddTurn(ctx, c.ID, "secret words", "m", "")
+	}
+	if st, _ := s.Stats(ctx); st.Conversations != 3 || st.Messages != 6 {
+		t.Fatalf("stats = %+v", st)
+	}
+	if err := s.DeleteAllConversations(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := s.Stats(ctx); st.Conversations != 0 || st.Messages != 0 {
+		t.Fatalf("stats after delete = %+v", st)
+	}
+	if v, _ := s.Setting(ctx, "model"); v != "b" {
+		t.Fatal("deleting conversations removed a setting")
+	}
+	if c, _ := s.CreateConversation(ctx, "t"); c.ID != 1 {
+		t.Fatalf("ids were not reset: %d", c.ID)
 	}
 }

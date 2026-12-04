@@ -6,6 +6,13 @@
     <meta name="color-scheme" content="dark" />
     <link rel="icon" type="image/png" href="/logo.png" />
     <title>Ollama GPT</title>
+    <script>
+      (function () {
+        var saved = localStorage.getItem('ollama-gpt-theme') || 'dark'
+        var dark = saved === 'system' ? matchMedia('(prefers-color-scheme: dark)').matches : saved !== 'light'
+        document.documentElement.dataset.theme = dark ? 'dark' : 'light'
+      })()
+    </script>
   </head>
   <body>
     <div id="root"></div>

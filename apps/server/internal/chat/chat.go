@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"sync"
+	"time"
 
 	"ollama-gpt/internal/llm"
 	"ollama-gpt/internal/storage"
@@ -44,6 +45,9 @@ type (
 	TokenData struct {
 		Text string `json:"text"`
 	}
+	ThinkingData struct {
+		Text string `json:"text"`
+	}
 	DoneData struct {
 		MessageID int64  `json:"message_id"`
 		Status    string `json:"status"`
@@ -64,6 +68,23 @@ type Service struct {
 	active map[int64]*Turn
 }
 
+const ModelSetting = "model"
+
+func (s *Service) ActiveModel(ctx context.Context) string {
+	if saved, err := s.store.Setting(ctx, ModelSetting); err == nil && saved != "" {
+		return saved
+	}
+	return s.model
+}
+
+func (s *Service) StopAll() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, t := range s.active {
+		t.cancel()
+	}
+}
+
 func NewService(store *storage.Store, provider llm.Provider, model string) *Service {
 	return &Service{store: store, llm: provider, model: model,
 		slot: make(chan struct{}, 1), active: map[int64]*Turn{}}
@@ -73,6 +94,7 @@ type Turn struct {
 	svc          *Service
 	conversation int64
 	user, answer storage.Message
+	model        string
 	prompt       []llm.Message
 	ctx          context.Context
 	cancel       context.CancelFunc
@@ -87,7 +109,7 @@ func (s *Service) Start(ctx context.Context, conversationID int64, content strin
 		return nil, ErrTooLong
 	}
 
-	t := &Turn{svc: s, conversation: conversationID}
+	t := &Turn{svc: s, conversation: conversationID, model: s.ActiveModel(ctx)}
 	t.ctx, t.cancel = context.WithCancel(ctx)
 	s.mu.Lock()
 	if s.active[conversationID] != nil {
@@ -119,7 +141,7 @@ func (t *Turn) save(content string) error {
 	if len(history) == 0 && conversation.Title == DefaultTitle {
 		title = makeTitle(content)
 	}
-	user, answer, err := s.store.AddTurn(t.ctx, t.conversation, content, s.model, title)
+	user, answer, err := s.store.AddTurn(t.ctx, t.conversation, content, t.model, title)
 	if err != nil {
 		return err
 	}
@@ -141,8 +163,9 @@ func (t *Turn) Run(emit func(Event)) {
 	defer t.release()
 	s := t.svc
 
-	var text strings.Builder
-	err := t.generate(&text, emit)
+	var text, thinking strings.Builder
+	var thinkingMs int64
+	err := t.generate(&text, &thinking, &thinkingMs, emit)
 
 	status := storage.StatusComplete
 	switch {
@@ -153,7 +176,7 @@ func (t *Turn) Run(emit func(Event)) {
 		status = storage.StatusError
 	}
 
-	saveErr := s.store.FinishMessage(context.WithoutCancel(t.ctx), t.answer.ID, text.String(), status)
+	saveErr := s.store.FinishMessage(context.WithoutCancel(t.ctx), t.answer.ID, text.String(), thinking.String(), thinkingMs, status)
 	if status != storage.StatusError && saveErr != nil && !errors.Is(saveErr, storage.ErrNotFound) {
 		err, status = errors.New("The answer could not be saved."), storage.StatusError
 	}
@@ -164,7 +187,7 @@ func (t *Turn) Run(emit func(Event)) {
 	emit(Event{"done", DoneData{t.answer.ID, status}})
 }
 
-func (t *Turn) generate(text *strings.Builder, emit func(Event)) error {
+func (t *Turn) generate(text, thinking *strings.Builder, thinkingMs *int64, emit func(Event)) error {
 	s := t.svc
 	first := StatusData{Stage: "reading", UserMessage: &t.user, Answer: &t.answer}
 	select {
@@ -183,6 +206,7 @@ func (t *Turn) generate(text *strings.Builder, emit func(Event)) error {
 	defer func() { <-s.slot }()
 
 	stage := "reading"
+	var started time.Time
 	setStage := func(next string) {
 		if stage != next {
 			stage = next
@@ -190,14 +214,23 @@ func (t *Turn) generate(text *strings.Builder, emit func(Event)) error {
 		}
 	}
 	return s.llm.Chat(t.ctx, llm.Request{
-		Model:         s.model,
+		Model:         t.model,
 		Messages:      t.prompt,
 		ContextTokens: contextTokens,
 		MaxTokens:     answerTokens,
 	}, func(c llm.Chunk) {
-		if c.Thinking {
+		if c.Thinking != "" {
+			if started.IsZero() {
+				started = time.Now()
+			}
+			*thinkingMs = time.Since(started).Milliseconds()
 			setStage("thinking")
+			thinking.WriteString(c.Thinking)
+			emit(Event{"thinking", ThinkingData{c.Thinking}})
 			return
+		}
+		if !started.IsZero() && stage == "thinking" {
+			*thinkingMs = time.Since(started).Milliseconds()
 		}
 		setStage("writing")
 		text.WriteString(c.Text)

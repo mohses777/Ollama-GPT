@@ -2,6 +2,7 @@ package llm
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -9,11 +10,31 @@ import (
 	"testing"
 )
 
+var lastThink bool
+
 func fakeOllama(t *testing.T, tags, chat string) *Ollama {
 	t.Helper()
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/tags", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(tags)) })
-	mux.HandleFunc("/api/chat", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(chat)) })
+	mux.HandleFunc("/api/chat", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Think bool `json:"think"`
+		}
+		json.NewDecoder(r.Body).Decode(&in)
+		lastThink = in.Think
+		w.Write([]byte(chat))
+	})
+	mux.HandleFunc("/api/show", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Model string `json:"model"`
+		}
+		json.NewDecoder(r.Body).Decode(&in)
+		if in.Model == "qwen3:4b" {
+			w.Write([]byte(`{"capabilities":["completion","thinking"]}`))
+			return
+		}
+		w.Write([]byte(`{"capabilities":["completion"]}`))
+	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return NewOllama(srv.URL)
@@ -49,13 +70,31 @@ func TestChatStreams(t *testing.T) {
 `
 	o := fakeOllama(t, tags, stream)
 	var text string
-	var thought bool
+	var thought string
 	err := o.Chat(context.Background(), Request{Model: "qwen3:4b"}, func(c Chunk) {
 		text += c.Text
-		thought = thought || c.Thinking
+		thought += c.Thinking
 	})
-	if err != nil || text != "Hello" || !thought {
-		t.Fatalf("text=%q thought=%v err=%v", text, thought, err)
+	if err != nil || text != "Hello" || thought != "hm" {
+		t.Fatalf("text=%q thought=%q err=%v", text, thought, err)
+	}
+	if !lastThink {
+		t.Fatal("thinking was not requested from a model that supports it")
+	}
+}
+
+func TestThinkingIsOnlyAskedFromModelsThatSupportIt(t *testing.T) {
+	o := fakeOllama(t, `{"models":[{"name":"qwen3:4b"},{"name":"plain:latest"}]}`, `{"done":true}`+"\n")
+	ctx := context.Background()
+	if err := o.Chat(ctx, Request{Model: "plain"}, func(Chunk) {}); err != nil || lastThink {
+		t.Fatalf("plain model: think=%v err=%v", lastThink, err)
+	}
+	if err := o.Chat(ctx, Request{Model: "qwen3:4b"}, func(Chunk) {}); err != nil || !lastThink {
+		t.Fatalf("thinking model: think=%v err=%v", lastThink, err)
+	}
+	models, _ := o.Models(ctx)
+	if len(models) != 2 || !models[0].Thinking || models[1].Thinking {
+		t.Fatalf("models = %+v", models)
 	}
 }
 
@@ -69,5 +108,16 @@ func TestChatReportsProblems(t *testing.T) {
 	err := o.Chat(ctx, Request{Model: "qwen3:4b"}, func(Chunk) {})
 	if err == nil || !strings.Contains(err.Error(), "more system memory") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestModelsSkipsCloudModels(t *testing.T) {
+	o := fakeOllama(t, `{"models":[{"name":"qwen3:4b","size":100},{"name":"big:latest","remote_host":"https://ollama.com"},{"name":"x:cloud"}]}`, "")
+	models, err := o.Models(context.Background())
+	if err != nil || len(models) != 1 || models[0].Name != "qwen3:4b" || models[0].Size != 100 {
+		t.Fatalf("models = %+v, %v", models, err)
+	}
+	if _, err := NewOllama("http://127.0.0.1:1").Models(context.Background()); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("unreachable: %v", err)
 	}
 }

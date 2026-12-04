@@ -1,7 +1,9 @@
-import { Check, Copy } from 'lucide-react'
+import { Check, Copy, PanelRight } from 'lucide-react'
 import { isValidElement, memo, useState, type ReactNode } from 'react'
 import ReactMarkdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import { highlight } from '../lib/code'
+import { useCanvasStore } from '../stores'
 import { Icon } from './Common'
 
 export function CopyButton({ text, label = 'copy' }: { text: string; label?: string }) {
@@ -30,14 +32,27 @@ function CodeBlock({ children }: { children?: ReactNode }) {
   const code = isValidElement<{ className?: string; children?: ReactNode }>(children) ? children.props : {}
   const text = String(code.children ?? '').replace(/\n$/, '')
   const language = /language-([\w-]+)/.exec(code.className ?? '')?.[1] ?? 'code'
+  const openCanvas = useCanvasStore((s) => s.open)
   return (
     <div className="my-3 border border-line-strong bg-canvas/60">
       <div className="flex h-9 items-center justify-between border-b border-line-strong px-3">
         <span className="text-[11.5px] text-ink-soft">{language}</span>
-        <CopyButton text={text} />
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => openCanvas(language, text)}
+            className="flex items-center gap-1.5 rounded-sm bg-raised-2 px-2 py-1 text-[11px] text-ink-soft hover:text-ink"
+          >
+            <Icon as={PanelRight} size={11} />
+            canvas
+          </button>
+          <CopyButton text={text} />
+        </div>
       </div>
       <div className="m-3 overflow-x-auto border border-line-strong bg-raised p-3">
-        <pre className="text-[12px] leading-[1.6] text-ink-soft">{text}</pre>
+        <pre className="text-[12px] leading-[1.6] text-ink-soft">
+          <code className="hljs" dangerouslySetInnerHTML={{ __html: highlight(text, language.toLowerCase()) }} />
+        </pre>
       </div>
     </div>
   )

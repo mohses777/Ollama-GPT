@@ -1,8 +1,9 @@
 import { memo, useEffect, useLayoutEffect, useRef } from 'react'
-import type { Message, Stage } from '../lib/api'
+import type { Message, Stage } from '../services'
 import { clock } from '../lib/format'
-import type { Live } from '../state/useWorkspace'
+import type { Live } from '../stores'
 import { Logo } from './Common'
+import { Reasoning } from './Reasoning'
 import { CopyButton, Markdown } from './Markdown'
 
 const stageText: Partial<Record<Stage, string>> = {
@@ -28,7 +29,7 @@ const UserMessage = memo(function UserMessage({ message }: { message: Message })
   return (
     <div className="flex flex-col items-end">
       <p className="mb-2 text-[10.5px] text-ink-faint">You • {clock(message.created_at)}</p>
-      <div className="max-w-[88%] whitespace-pre-wrap wrap-break-word border border-accent/25 bg-[#191512] px-4 py-3.5 text-[13px] leading-[1.6]">
+      <div className="max-w-[88%] whitespace-pre-wrap wrap-break-word border border-accent/25 bg-bubble px-4 py-3.5 text-[13px] leading-[1.6]">
         {message.content}
       </div>
     </div>
@@ -44,17 +45,20 @@ interface AssistantProps {
 const AssistantMessage = memo(function AssistantMessage({ message, live, failure }: AssistantProps) {
   const text = live ? live.text : message.content
   const generating = live != null || message.status === 'generating'
-  const waiting = generating && text === ''
+  const thinking = live ? live.thinking : (message.thinking ?? '')
+  const thinkingNow = live != null && live.stage === 'thinking'
+  const waiting = generating && text === '' && thinking === ''
   return (
     <div className="flex gap-3">
       <div className="w-5 shrink-0 pt-0.5">
         <Logo size={18} />
       </div>
       <div className="min-w-0 flex-1">
+        {thinking !== '' && <Reasoning text={thinking} thinking={thinkingNow} ms={message.thinking_ms} />}
         {waiting ? (
           <Waiting stage={live?.stage ?? 'reading'} />
-        ) : (
-          <div className={`wrap-break-word text-[13px] leading-[1.65] text-[#e8e8e8] ${generating ? 'caret' : ''}`}>
+        ) : text === '' ? null : (
+          <div className={`wrap-break-word text-[13px] leading-[1.65] text-ink-body ${generating ? 'caret' : ''}`}>
             <Markdown text={text} />
           </div>
         )}
@@ -102,7 +106,7 @@ export function Messages({ conversationKey, messages, live, failures }: Messages
   useLayoutEffect(() => {
     const el = scroller.current
     if (el && pinned.current) el.scrollTop = el.scrollHeight
-  }, [conversationKey, messages, live?.text, live?.stage])
+  }, [conversationKey, messages, live?.text, live?.thinking, live?.stage])
 
   return (
     <div

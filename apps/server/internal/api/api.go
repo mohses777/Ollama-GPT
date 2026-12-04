@@ -2,10 +2,12 @@ package api
 
 import (
 	"errors"
+	"io/fs"
 	"log"
 	"net"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -15,6 +17,7 @@ import (
 	"ollama-gpt/internal/config"
 	"ollama-gpt/internal/llm"
 	"ollama-gpt/internal/storage"
+	"ollama-gpt/internal/version"
 )
 
 const (
@@ -44,7 +47,11 @@ func New(cfg config.Config, store *storage.Store, provider llm.Provider) http.Ha
 	g.PATCH("/conversations/:id", s.renameConversation)
 	g.DELETE("/conversations/:id", s.deleteConversation)
 	g.POST("/conversations/:id/messages", s.sendMessage)
+	g.DELETE("/conversations", s.deleteAllConversations)
 	g.POST("/messages/:id/stop", s.stopMessage)
+	g.GET("/models", s.listModels)
+	g.PUT("/settings/model", s.setModel)
+	g.GET("/system", s.system)
 	return r
 }
 
@@ -69,8 +76,9 @@ func localOnly(c *gin.Context) {
 }
 
 func (s *server) health(c *gin.Context) {
-	err := s.llm.Check(c.Request.Context(), s.cfg.Model)
-	out := gin.H{"ready": err == nil, "model": s.cfg.Model, "data_dir": s.cfg.DataDir,
+	model := s.chat.ActiveModel(c.Request.Context())
+	err := s.llm.Check(c.Request.Context(), model)
+	out := gin.H{"ready": err == nil, "model": model, "data_dir": s.cfg.DataDir,
 		"data_in_onedrive": s.cfg.InOneDrive()}
 	if err != nil {
 		out["problem"] = err.Error()
@@ -185,6 +193,95 @@ func (s *server) stopMessage(c *gin.Context) {
 	c.Status(http.StatusNoContent)
 }
 
+func chatModels(all []llm.ModelInfo) []llm.ModelInfo {
+	list := []llm.ModelInfo{}
+	for _, m := range all {
+		if !strings.Contains(strings.ToLower(m.Name), "embed") {
+			list = append(list, m)
+		}
+	}
+	return list
+}
+
+func (s *server) listModels(c *gin.Context) {
+	all, err := s.llm.Models(c.Request.Context())
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"models": chatModels(all),
+		"active": s.chat.ActiveModel(c.Request.Context()),
+	})
+}
+
+func (s *server) setModel(c *gin.Context) {
+	var in struct {
+		Model string `json:"model"`
+	}
+	if !bind(c, &in) {
+		return
+	}
+	all, err := s.llm.Models(c.Request.Context())
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	found := false
+	for _, m := range chatModels(all) {
+		found = found || m.Name == in.Model
+	}
+	if !found {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "That model is not installed."})
+		return
+	}
+	if err := s.store.SetSetting(c.Request.Context(), chat.ModelSetting, in.Model); err != nil {
+		fail(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
+func (s *server) system(c *gin.Context) {
+	stats, err := s.store.Stats(c.Request.Context())
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"version":          version.Version,
+		"data_dir":         s.cfg.DataDir,
+		"data_bytes":       dirSize(s.cfg.DataDir),
+		"conversations":    stats.Conversations,
+		"messages":         stats.Messages,
+		"ollama_url":       s.cfg.OllamaURL,
+		"data_in_onedrive": s.cfg.InOneDrive(),
+	})
+}
+
+func (s *server) deleteAllConversations(c *gin.Context) {
+	s.chat.StopAll()
+	if err := s.store.DeleteAllConversations(c.Request.Context()); err != nil {
+		fail(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
+func dirSize(dir string) int64 {
+	var total int64
+	filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		if info, err := d.Info(); err == nil {
+			total += info.Size()
+		}
+		return nil
+	})
+	return total
+}
+
 func idParam(c *gin.Context) (int64, bool) {
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
 	if err != nil || id < 1 {
@@ -218,6 +315,10 @@ func fail(c *gin.Context, err error) {
 		code, msg = http.StatusRequestEntityTooLarge, err.Error()
 	case errors.Is(err, chat.ErrBusy):
 		code, msg = http.StatusConflict, err.Error()
+	case errors.Is(err, llm.ErrUnavailable):
+		code, msg = http.StatusServiceUnavailable, err.Error()
+	case errors.Is(err, llm.ErrModelMissing), errors.Is(err, llm.ErrNotLocal):
+		code, msg = http.StatusBadRequest, err.Error()
 	default:
 		log.Printf("%s %s: %v", c.Request.Method, c.FullPath(), err)
 	}

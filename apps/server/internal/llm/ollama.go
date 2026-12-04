@@ -61,15 +61,70 @@ func (o *Ollama) Check(ctx context.Context, model string) error {
 	return fmt.Errorf("%w Run: ollama pull %s", ErrModelMissing, model)
 }
 
+func (o *Ollama) Models(ctx context.Context) ([]ModelInfo, error) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	resp, err := o.do(ctx, http.MethodGet, "/api/tags", nil)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	var tags struct {
+		Models []struct {
+			Name       string `json:"name"`
+			Size       int64  `json:"size"`
+			RemoteHost string `json:"remote_host"`
+		} `json:"models"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&tags); err != nil {
+		return nil, fmt.Errorf("read Ollama models: %w", err)
+	}
+	list := []ModelInfo{}
+	for _, m := range tags.Models {
+		if m.RemoteHost != "" || strings.HasSuffix(m.Name, "-cloud") || strings.HasSuffix(m.Name, ":cloud") {
+			continue
+		}
+		list = append(list, ModelInfo{Name: m.Name, Size: m.Size, Thinking: o.canThink(ctx, m.Name)})
+	}
+	return list, nil
+}
+
+func (o *Ollama) canThink(ctx context.Context, model string) bool {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	body, err := json.Marshal(map[string]string{"model": model})
+	if err != nil {
+		return false
+	}
+	resp, err := o.do(ctx, http.MethodPost, "/api/show", body)
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	var info struct {
+		Capabilities []string `json:"capabilities"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&info); err != nil {
+		return false
+	}
+	for _, c := range info.Capabilities {
+		if c == "thinking" {
+			return true
+		}
+	}
+	return false
+}
+
 func (o *Ollama) Chat(ctx context.Context, req Request, onChunk func(Chunk)) error {
 	if err := o.Check(ctx, req.Model); err != nil {
 		return err
 	}
+	think := o.canThink(ctx, req.Model)
 	body, err := json.Marshal(map[string]any{
 		"model":      req.Model,
 		"messages":   req.Messages,
 		"stream":     true,
-		"think":      false,
+		"think":      think,
 		"keep_alive": "10m",
 		"options":    map[string]any{"num_ctx": req.ContextTokens, "num_predict": req.MaxTokens},
 	})
@@ -105,7 +160,7 @@ func (o *Ollama) Chat(ctx context.Context, req Request, onChunk func(Chunk)) err
 			return fmt.Errorf("Ollama: %s", line.Error)
 		}
 		if line.Message.Thinking != "" {
-			onChunk(Chunk{Thinking: true})
+			onChunk(Chunk{Thinking: line.Message.Thinking})
 		}
 		if line.Message.Content != "" {
 			onChunk(Chunk{Text: line.Message.Content})

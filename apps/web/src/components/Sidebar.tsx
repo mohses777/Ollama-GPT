@@ -2,7 +2,6 @@ import {
   ChartColumn,
   FileText,
   Headphones,
-  MessagesSquare,
   PanelLeft,
   RefreshCw,
   Search,
@@ -12,7 +11,9 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import type { RefObject } from 'react'
-import type { Health } from '../lib/api'
+import { useActiveConversation, useContextPercent, useHealth } from '../hooks'
+import { useActiveStore } from '../stores'
+import { ChatList } from './ChatList'
 import { IconButton, Icon, Logo } from './Common'
 
 interface NavItemProps {
@@ -48,27 +49,28 @@ function NavItem({ icon, label, active, soon, onClick }: NavItemProps) {
 }
 
 function SectionLabel({ children }: { children: string }) {
-  return <p className="px-2 pb-2 pt-5 text-[11px] text-ink-faint">{children}</p>
+  return <p className="px-2 pb-1 pt-4 text-[11px] text-ink-faint">{children}</p>
 }
 
 interface SidebarProps {
-  health: Health | null
-  percent: string
   query: string
   searchRef: RefObject<HTMLInputElement | null>
   onQuery: (value: string) => void
-  onNewChat: () => void
-  onFocusChat: () => void
   onCollapse: () => void
-  onRecheck: () => void
 }
 
 const platform =
   (navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData?.platform ?? navigator.userAgent
+
 const shortcut = /Mac|iPhone|iPad/i.test(platform) ? '⌘ K' : 'Ctrl K'
 
-export function Sidebar(props: SidebarProps) {
-  const { health, percent, query, searchRef, onQuery, onNewChat, onFocusChat, onCollapse, onRecheck } = props
+export function Sidebar({ query, searchRef, onQuery, onCollapse }: SidebarProps) {
+  const healthQuery = useHealth()
+  const health = healthQuery.data
+  const percent = useContextPercent()
+  const { newChat } = useActiveConversation()
+  const view = useActiveStore((s) => s.view)
+  const showSettings = useActiveStore((s) => s.showSettings)
   const ready = health?.ready ?? false
   return (
     <aside className="flex w-53 shrink-0 flex-col border-r border-line bg-canvas">
@@ -98,18 +100,19 @@ export function Sidebar(props: SidebarProps) {
         </label>
       </div>
 
-      <nav className="flex-1 overflow-y-auto px-3" aria-label="Main">
-        <SectionLabel>Library</SectionLabel>
+      <nav className="shrink-0 px-3 pt-3" aria-label="Main">
+        <NavItem icon={SquarePen} label="New chat" onClick={newChat} />
         <NavItem icon={FileText} label="Documents" soon />
         <NavItem icon={ChartColumn} label="Data analysis" soon />
-
-        <SectionLabel>Menu</SectionLabel>
-        <NavItem icon={MessagesSquare} label="Chat" active onClick={onFocusChat} />
-        <NavItem icon={SquarePen} label="New chat" onClick={onNewChat} />
       </nav>
 
+      <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-2" aria-label="Chats">
+        <SectionLabel>Chats</SectionLabel>
+        <ChatList query={query} />
+      </div>
+
       <div className="px-3 pb-3">
-        <NavItem icon={Settings2} label="Settings" soon />
+        <NavItem icon={Settings2} label="Settings" active={view === 'settings'} onClick={showSettings} />
         <NavItem icon={Headphones} label="Help & Support" soon />
       </div>
 
@@ -137,7 +140,7 @@ export function Sidebar(props: SidebarProps) {
           <div className="mt-3 border-t border-line-strong pt-3">
             <button
               type="button"
-              onClick={onRecheck}
+              onClick={() => healthQuery.refetch()}
               className="flex h-6 w-full items-center justify-center gap-2 rounded-sm border border-line-strong bg-raised-2 text-[11px] hover:border-ink-faint"
             >
               <Icon as={RefreshCw} size={12} />

@@ -1,4 +1,4 @@
-import type { Message, Status } from './api'
+import type { Message, Status } from '../services'
 
 const PROMPT_BYTES = 18432
 
@@ -56,4 +56,15 @@ export function plainText(markdown: string): string {
     .replace(/[`*#>|~]/g, '')
     .replace(/\s+/g, ' ')
     .trim()
+}
+
+export function formatBytes(bytes: number): string {
+  const units = ['B', 'KB', 'MB', 'GB', 'TB']
+  let value = bytes
+  let unit = 0
+  while (value >= 1000 && unit < units.length - 1) {
+    value /= 1000
+    unit++
+  }
+  return `${unit === 0 ? value : value.toFixed(1)} ${units[unit]}`
 }

@@ -14,10 +14,25 @@ import (
 	"ollama-gpt/internal/storage"
 )
 
-type fakeLLM struct{ checkErr error }
+type fakeLLM struct {
+	checkErr error
+	models   []llm.ModelInfo
+	used     *string
+}
 
 func (f fakeLLM) Check(context.Context, string) error { return f.checkErr }
-func (f fakeLLM) Chat(_ context.Context, _ llm.Request, on func(llm.Chunk)) error {
+
+func (f fakeLLM) Models(context.Context) ([]llm.ModelInfo, error) {
+	if f.checkErr != nil {
+		return nil, f.checkErr
+	}
+	return f.models, nil
+}
+
+func (f fakeLLM) Chat(_ context.Context, req llm.Request, on func(llm.Chunk)) error {
+	if f.used != nil {
+		*f.used = req.Model
+	}
 	on(llm.Chunk{Text: "Hi "})
 	on(llm.Chunk{Text: "there"})
 	return nil
@@ -150,5 +165,97 @@ func TestHealth(t *testing.T) {
 	json.Unmarshal(w.Body.Bytes(), &out)
 	if w.Code != 200 || out["ready"] != false || !strings.Contains(out["problem"].(string), "Ollama is not running") {
 		t.Fatalf("health: %d %s", w.Code, w.Body)
+	}
+}
+
+var installed = []llm.ModelInfo{
+	{Name: "qwen3:4b", Size: 2_500_000_000},
+	{Name: "qwen3:1.7b", Size: 1_400_000_000},
+	{Name: "nomic-embed-text:latest", Size: 274_000_000},
+}
+
+func TestModelsAreListedWithoutEmbeddingModels(t *testing.T) {
+	h := setup(t, fakeLLM{models: installed})
+	w := do(h, "GET", "/api/models", "")
+	var out struct {
+		Models []llm.ModelInfo `json:"models"`
+		Active string          `json:"active"`
+	}
+	json.Unmarshal(w.Body.Bytes(), &out)
+	if w.Code != 200 || len(out.Models) != 2 || out.Active != "m" {
+		t.Fatalf("models: %d %s", w.Code, w.Body)
+	}
+	for _, m := range out.Models {
+		if strings.Contains(m.Name, "embed") {
+			t.Fatalf("embedding model listed: %s", m.Name)
+		}
+	}
+}
+
+func TestChoosingAModelIsSavedAndUsed(t *testing.T) {
+	used := ""
+	h := setup(t, fakeLLM{models: installed, used: &used})
+
+	if w := do(h, "PUT", "/api/settings/model", `{"model":"not-installed:1b"}`); w.Code != 400 {
+		t.Fatalf("unknown model: %d %s", w.Code, w.Body)
+	}
+	if w := do(h, "PUT", "/api/settings/model", `{"model":"nomic-embed-text:latest"}`); w.Code != 400 {
+		t.Fatalf("embedding model accepted: %d", w.Code)
+	}
+	if w := do(h, "PUT", "/api/settings/model", `{"model":"qwen3:1.7b"}`); w.Code != 204 {
+		t.Fatalf("choose: %d %s", w.Code, w.Body)
+	}
+
+	var health map[string]any
+	json.Unmarshal(do(h, "GET", "/api/health", "").Body.Bytes(), &health)
+	if health["model"] != "qwen3:1.7b" {
+		t.Fatalf("health model = %v", health["model"])
+	}
+
+	do(h, "POST", "/api/conversations", "")
+	do(h, "POST", "/api/conversations/1/messages", `{"content":"hello"}`)
+	if used != "qwen3:1.7b" {
+		t.Fatalf("answer used model %q", used)
+	}
+	var conv struct{ Messages []storage.Message }
+	json.Unmarshal(do(h, "GET", "/api/conversations/1", "").Body.Bytes(), &conv)
+	if conv.Messages[1].Model != "qwen3:1.7b" {
+		t.Fatalf("saved model = %q", conv.Messages[1].Model)
+	}
+}
+
+func TestModelsWhenOllamaIsDown(t *testing.T) {
+	h := setup(t, fakeLLM{checkErr: llm.ErrUnavailable})
+	if w := do(h, "GET", "/api/models", ""); w.Code != 503 || !strings.Contains(w.Body.String(), "Ollama is not running") {
+		t.Fatalf("models: %d %s", w.Code, w.Body)
+	}
+	if w := do(h, "PUT", "/api/settings/model", `{"model":"x"}`); w.Code != 503 {
+		t.Fatalf("set model: %d", w.Code)
+	}
+}
+
+func TestSystemInfoAndDeleteAll(t *testing.T) {
+	h := setup(t, fakeLLM{})
+	for i := 0; i < 2; i++ {
+		do(h, "POST", "/api/conversations", "")
+	}
+	do(h, "POST", "/api/conversations/1/messages", `{"content":"hello"}`)
+
+	var info map[string]any
+	w := do(h, "GET", "/api/system", "")
+	json.Unmarshal(w.Body.Bytes(), &info)
+	if w.Code != 200 || info["conversations"] != float64(2) || info["messages"] != float64(2) || info["version"] == "" {
+		t.Fatalf("system: %d %s", w.Code, w.Body)
+	}
+
+	if w = do(h, "DELETE", "/api/conversations", ""); w.Code != 204 {
+		t.Fatalf("delete all: %d %s", w.Code, w.Body)
+	}
+	json.Unmarshal(do(h, "GET", "/api/system", "").Body.Bytes(), &info)
+	if info["conversations"] != float64(0) || info["messages"] != float64(0) {
+		t.Fatalf("after delete: %v", info)
+	}
+	if w = do(h, "DELETE", "/api/conversations", "", "Origin", "https://evil.example"); w.Code != 403 {
+		t.Fatalf("delete-all from another site: %d", w.Code)
 	}
 }

@@ -36,6 +36,8 @@ type Message struct {
 	ConversationID int64  `json:"conversation_id"`
 	Role           string `json:"role"`
 	Content        string `json:"content"`
+	Thinking       string `json:"thinking,omitempty"`
+	ThinkingMs     int64  `json:"thinking_ms,omitempty"`
 	Status         string `json:"status"`
 	Model          string `json:"model,omitempty"`
 	CreatedAt      int64  `json:"created_at"`
@@ -58,6 +60,12 @@ var migrations = []string{
 		created_at      INTEGER NOT NULL
 	);
 	CREATE INDEX messages_by_conversation ON messages(conversation_id, id);`,
+	`CREATE TABLE settings (
+		key   TEXT PRIMARY KEY,
+		value TEXT NOT NULL
+	);`,
+	`ALTER TABLE messages ADD COLUMN thinking TEXT NOT NULL DEFAULT '';
+	ALTER TABLE messages ADD COLUMN thinking_ms INTEGER NOT NULL DEFAULT 0;`,
 }
 
 type Store struct{ db *sql.DB }
@@ -173,7 +181,7 @@ func (s *Store) DeleteConversation(ctx context.Context, id int64) error {
 }
 
 func (s *Store) Messages(ctx context.Context, conversationID int64) ([]Message, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, conversation_id, role, content, status, model, created_at
+	rows, err := s.db.QueryContext(ctx, `SELECT id, conversation_id, role, content, thinking, thinking_ms, status, model, created_at
 		FROM messages WHERE conversation_id = ? ORDER BY id`, conversationID)
 	if err != nil {
 		return nil, err
@@ -182,7 +190,7 @@ func (s *Store) Messages(ctx context.Context, conversationID int64) ([]Message, 
 	list := []Message{}
 	for rows.Next() {
 		var m Message
-		if err := rows.Scan(&m.ID, &m.ConversationID, &m.Role, &m.Content, &m.Status, &m.Model, &m.CreatedAt); err != nil {
+		if err := rows.Scan(&m.ID, &m.ConversationID, &m.Role, &m.Content, &m.Thinking, &m.ThinkingMs, &m.Status, &m.Model, &m.CreatedAt); err != nil {
 			return nil, err
 		}
 		list = append(list, m)
@@ -218,9 +226,10 @@ func (s *Store) AddTurn(ctx context.Context, conversationID int64, content, mode
 	return user, answer, tx.Commit()
 }
 
-func (s *Store) FinishMessage(ctx context.Context, id int64, content, status string) error {
+func (s *Store) FinishMessage(ctx context.Context, id int64, content, thinking string, thinkingMs int64, status string) error {
 	return affected(s.db.ExecContext(ctx,
-		`UPDATE messages SET content = ?, status = ? WHERE id = ?`, content, status, id))
+		`UPDATE messages SET content = ?, thinking = ?, thinking_ms = ?, status = ? WHERE id = ?`,
+		content, thinking, thinkingMs, status, id))
 }
 
 func affected(res sql.Result, err error) error {
@@ -231,5 +240,47 @@ func affected(res sql.Result, err error) error {
 	if err == nil && n == 0 {
 		err = ErrNotFound
 	}
+	return err
+}
+
+type Stats struct {
+	Conversations int `json:"conversations"`
+	Messages      int `json:"messages"`
+}
+
+func (s *Store) Stats(ctx context.Context) (Stats, error) {
+	var st Stats
+	err := s.db.QueryRowContext(ctx, `SELECT
+		(SELECT COUNT(*) FROM conversations), (SELECT COUNT(*) FROM messages)`).
+		Scan(&st.Conversations, &st.Messages)
+	return st, err
+}
+
+func (s *Store) Setting(ctx context.Context, key string) (string, error) {
+	var value string
+	err := s.db.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = ?`, key).Scan(&value)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return value, err
+}
+
+func (s *Store) SetSetting(ctx context.Context, key, value string) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO settings(key, value) VALUES (?, ?)
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, value)
+	return err
+}
+
+func (s *Store) DeleteAllConversations(ctx context.Context) error {
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM conversations`); err != nil {
+		return err
+	}
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM sqlite_sequence WHERE name IN ('conversations', 'messages')`); err != nil {
+		return err
+	}
+	if _, err := s.db.ExecContext(ctx, `VACUUM`); err != nil {
+		return err
+	}
+	_, err := s.db.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`)
 	return err
 }

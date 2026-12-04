@@ -4,14 +4,26 @@ A private, ChatGPT-style assistant that runs on your own computer. Chat with a
 local model without sending your conversations to an external AI provider.
 Document questions with page citations are planned next.
 
-**Status: the chat interface and backend work. Document questions are not built yet.**
+**Status: chat, settings and the canvas work. Document questions are not built yet.**
+
+## Features
+
+- Streaming chat with a local Ollama model, with Stop and a one-answer-at-a-time queue.
+- Chat history in the sidebar: search, rename and delete (with a confirmation).
+- Model chip in the composer to switch between installed models. Cloud models are refused.
+- Reasoning models (such as `qwen3`) show their thinking in a collapsible block above the answer.
+  These models always think, so it cannot be turned off.
+- Canvas: open any code block in a side panel to copy, download, edit or preview it.
+  HTML and SVG previews run in a sandbox with no network access.
+- Settings: light, dark or system theme, model choice, data folder and size, and delete all conversations.
 
 ## Requirements
 
 - Windows 11
 - Go 1.26+ (to build from source)
 - [Ollama](https://ollama.com) with a chat model: `ollama pull qwen3:4b`
-- Node.js 24+ (from Stage 2, for the interface)
+- Node.js 24+ (for the interface)
+- Optional, for the planned document feature: `ollama pull nomic-embed-text`
 
 A C compiler is **not** needed.
 
@@ -26,6 +38,7 @@ This starts the backend and the interface together. Open <http://127.0.0.1:3000>
 
 The backend listens on `http://127.0.0.1:8080` and stores data in
 `%LOCALAPPDATA%\OllamaGPT`. Check it at <http://127.0.0.1:8080/api/health>.
+After pulling new code, stop `npm run dev` and start it again so the backend reloads.
 
 | Variable | Default |
 |---|---|
@@ -42,6 +55,8 @@ on your own computer.
 ```powershell
 cd apps/server
 go test ./...
+cd ../web
+npx tsc -b
 ```
 
 ## Privacy

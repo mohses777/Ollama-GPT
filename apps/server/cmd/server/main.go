@@ -47,6 +47,10 @@ func run() error {
 	defer stop()
 
 	provider := llm.NewOllama(cfg.OllamaURL)
+	model := cfg.Model
+	if saved, err := store.Setting(ctx, "model"); err == nil && saved != "" {
+		model = saved
+	}
 	srv := &http.Server{
 		Handler:           api.New(cfg, store, provider),
 		ReadHeaderTimeout: 10 * time.Second,
@@ -56,9 +60,9 @@ func run() error {
 	failed := make(chan error, 1)
 	go func() { failed <- srv.Serve(listener) }()
 
-	log.Printf("API ready on http://%s (model %s)", listener.Addr(), cfg.Model)
+	log.Printf("API ready on http://%s (model %s)", listener.Addr(), model)
 	log.Printf("Data folder: %s", cfg.DataDir)
-	if err := provider.Check(ctx, cfg.Model); err != nil {
+	if err := provider.Check(ctx, model); err != nil {
 		log.Printf("Chat is not available yet: %v", err)
 	}
 
