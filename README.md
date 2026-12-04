@@ -2,8 +2,7 @@
 
 A private, ChatGPT-style assistant that runs on your own computer. Chat with a
 local model without sending your conversations to an external AI provider.
-Document questions with page citations are planned next; see [PRD.md](PRD.md)
-for the requirements, design and delivery plan.
+Document questions with page citations are planned next.
 
 **Status: the chat interface and backend work. Document questions are not built yet.**
 
