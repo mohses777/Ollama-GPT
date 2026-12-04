@@ -288,9 +288,10 @@ func (t *Turn) prepare(emit func(Event)) {
 
 func withSources(sources []storage.Source, question string) string {
 	var b strings.Builder
-	b.WriteString("Answer using the numbered excerpts from the user's attached files below. ")
-	b.WriteString("Cite the excerpts you use like [1] or [2] right after the claim. ")
-	b.WriteString("If the excerpts do not contain the answer, say so instead of guessing.\n\n")
+	b.WriteString("The user attached files earlier. Possibly relevant excerpts are numbered below. ")
+	b.WriteString("Use them only if the message below is about those files, and cite what you use like [1] or [2] right after the claim. ")
+	b.WriteString("If the message is not about the files (a greeting, thanks, a general question), ignore the excerpts and reply normally without mentioning them. ")
+	b.WriteString("If it is about the files but the excerpts do not contain the answer, say so instead of guessing.\n\n")
 	for _, src := range sources {
 		fmt.Fprintf(&b, "[%d] %s", src.N, src.Name)
 		if src.Page > 0 {
@@ -300,7 +301,7 @@ func withSources(sources []storage.Source, question string) string {
 		b.WriteString(src.Text)
 		b.WriteString("\n\n")
 	}
-	b.WriteString("Question: ")
+	b.WriteString("Message: ")
 	b.WriteString(question)
 	return b.String()
 }

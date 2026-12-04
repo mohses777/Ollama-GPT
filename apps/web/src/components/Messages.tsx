@@ -3,7 +3,7 @@ import type { Message, Stage } from '../services'
 import { clock } from '../lib/format'
 import type { Live } from '../stores'
 import { Logo } from './Common'
-import { FileChip, Sources } from './Files'
+import { FileChip, Sources, citedSources } from './Files'
 import { Reasoning } from './Reasoning'
 import { CopyButton, Markdown } from './Markdown'
 
@@ -86,7 +86,7 @@ const AssistantMessage = memo(function AssistantMessage({ message, live, failure
           <p className="mt-3 text-[11px] text-danger">This answer failed</p>
         )}
 
-        <Sources sources={live ? live.sources : (message.sources ?? [])} />
+        <Sources sources={citedSources(live ? live.sources : (message.sources ?? []), text)} />
 
         {!generating && text && (
           <div className="mt-3 flex">

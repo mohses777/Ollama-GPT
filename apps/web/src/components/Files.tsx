@@ -42,6 +42,14 @@ export function FileChip({ name, detail, state = 'ready', onRemove }: FileChipPr
   )
 }
 
+export function citedSources(sources: Source[], answer: string): Source[] {
+  const cited = new Set<number>()
+  for (const group of answer.match(/\[[\d,\s]+\]/g) ?? []) {
+    for (const n of group.match(/\d+/g) ?? []) cited.add(Number(n))
+  }
+  return sources.filter((s) => cited.has(s.n))
+}
+
 export function Sources({ sources }: { sources: Source[] }) {
   const [open, setOpen] = useState<number | null>(null)
   if (sources.length === 0) return null
