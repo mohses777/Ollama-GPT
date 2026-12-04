@@ -1,0 +1,225 @@
+package api
+
+import (
+	"errors"
+	"log"
+	"net"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+
+	"github.com/gin-gonic/gin"
+
+	"ollama-gpt/internal/chat"
+	"ollama-gpt/internal/config"
+	"ollama-gpt/internal/llm"
+	"ollama-gpt/internal/storage"
+)
+
+const (
+	maxBody       = 1 << 20
+	maxTitleRunes = 200
+)
+
+type server struct {
+	cfg   config.Config
+	store *storage.Store
+	llm   llm.Provider
+	chat  *chat.Service
+}
+
+func New(cfg config.Config, store *storage.Store, provider llm.Provider) http.Handler {
+	s := &server{cfg, store, provider, chat.NewService(store, provider, cfg.Model)}
+
+	gin.SetMode(gin.ReleaseMode)
+	r := gin.New()
+	r.Use(gin.Recovery(), localOnly)
+
+	g := r.Group("/api")
+	g.GET("/health", s.health)
+	g.GET("/conversations", s.listConversations)
+	g.POST("/conversations", s.createConversation)
+	g.GET("/conversations/:id", s.getConversation)
+	g.PATCH("/conversations/:id", s.renameConversation)
+	g.DELETE("/conversations/:id", s.deleteConversation)
+	g.POST("/conversations/:id/messages", s.sendMessage)
+	g.POST("/messages/:id/stop", s.stopMessage)
+	return r
+}
+
+func localOnly(c *gin.Context) {
+	host := c.Request.Host
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	allowed := config.IsLoopback(strings.Trim(host, "[]"))
+	if origin := c.GetHeader("Origin"); allowed && origin != "" {
+		u, err := url.Parse(origin)
+		allowed = err == nil && (u.Host == c.Request.Host ||
+			u.Host == "localhost:3000" || u.Host == "127.0.0.1:3000")
+	}
+	if !allowed {
+		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "Requests from other sites are not allowed."})
+		return
+	}
+	c.Header("X-Content-Type-Options", "nosniff")
+	c.Header("Cache-Control", "no-store")
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxBody)
+}
+
+func (s *server) health(c *gin.Context) {
+	err := s.llm.Check(c.Request.Context(), s.cfg.Model)
+	out := gin.H{"ready": err == nil, "model": s.cfg.Model, "data_dir": s.cfg.DataDir,
+		"data_in_onedrive": s.cfg.InOneDrive()}
+	if err != nil {
+		out["problem"] = err.Error()
+	}
+	c.JSON(http.StatusOK, out)
+}
+
+func (s *server) listConversations(c *gin.Context) {
+	list, err := s.store.Conversations(c.Request.Context())
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, list)
+}
+
+func (s *server) createConversation(c *gin.Context) {
+	conversation, err := s.store.CreateConversation(c.Request.Context(), chat.DefaultTitle)
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	c.JSON(http.StatusCreated, conversation)
+}
+
+func (s *server) getConversation(c *gin.Context) {
+	id, ok := idParam(c)
+	if !ok {
+		return
+	}
+	conversation, err := s.store.Conversation(c.Request.Context(), id)
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	messages, err := s.store.Messages(c.Request.Context(), id)
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"conversation": conversation, "messages": messages})
+}
+
+func (s *server) renameConversation(c *gin.Context) {
+	id, ok := idParam(c)
+	if !ok {
+		return
+	}
+	var in struct {
+		Title string `json:"title"`
+	}
+	if !bind(c, &in) {
+		return
+	}
+	in.Title = strings.TrimSpace(in.Title)
+	if in.Title == "" || len([]rune(in.Title)) > maxTitleRunes {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "The title must be between 1 and 200 characters."})
+		return
+	}
+	if err := s.store.RenameConversation(c.Request.Context(), id, in.Title); err != nil {
+		fail(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
+func (s *server) deleteConversation(c *gin.Context) {
+	id, ok := idParam(c)
+	if !ok {
+		return
+	}
+	s.chat.StopConversation(id)
+	if err := s.store.DeleteConversation(c.Request.Context(), id); err != nil {
+		fail(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
+func (s *server) sendMessage(c *gin.Context) {
+	id, ok := idParam(c)
+	if !ok {
+		return
+	}
+	var in struct {
+		Content string `json:"content"`
+	}
+	if !bind(c, &in) {
+		return
+	}
+	turn, err := s.chat.Start(c.Request.Context(), id, in.Content)
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	c.Header("X-Accel-Buffering", "no")
+	turn.Run(func(e chat.Event) {
+		c.SSEvent(e.Type, e.Data)
+		c.Writer.Flush()
+	})
+}
+
+func (s *server) stopMessage(c *gin.Context) {
+	id, ok := idParam(c)
+	if !ok {
+		return
+	}
+	if !s.chat.Stop(id) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "That answer is not being generated."})
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
+func idParam(c *gin.Context) (int64, bool) {
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || id < 1 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid ID."})
+		return 0, false
+	}
+	return id, true
+}
+
+func bind(c *gin.Context, v any) bool {
+	if err := c.ShouldBindJSON(v); err != nil {
+		code, msg := http.StatusBadRequest, "The request is not valid JSON."
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			code, msg = http.StatusRequestEntityTooLarge, "The request is too large."
+		}
+		c.JSON(code, gin.H{"error": msg})
+		return false
+	}
+	return true
+}
+
+func fail(c *gin.Context, err error) {
+	code, msg := http.StatusInternalServerError, "Something went wrong. See the server log."
+	switch {
+	case errors.Is(err, storage.ErrNotFound):
+		code, msg = http.StatusNotFound, "Not found."
+	case errors.Is(err, chat.ErrEmpty):
+		code, msg = http.StatusBadRequest, err.Error()
+	case errors.Is(err, chat.ErrTooLong):
+		code, msg = http.StatusRequestEntityTooLarge, err.Error()
+	case errors.Is(err, chat.ErrBusy):
+		code, msg = http.StatusConflict, err.Error()
+	default:
+		log.Printf("%s %s: %v", c.Request.Method, c.FullPath(), err)
+	}
+	c.JSON(code, gin.H{"error": msg})
+}

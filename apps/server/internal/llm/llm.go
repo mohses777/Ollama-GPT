@@ -1,0 +1,35 @@
+package llm
+
+import (
+	"context"
+	"errors"
+)
+
+var (
+	ErrUnavailable  = errors.New("Ollama is not running. Start Ollama and try again.")
+	ErrModelMissing = errors.New("The model is not installed.")
+	ErrNotLocal     = errors.New("This model runs in the cloud. Only local models are allowed.")
+)
+
+type Message struct {
+	Role    string `json:"role"`
+	Content string `json:"content"`
+}
+
+type Request struct {
+	Model         string
+	Messages      []Message
+	ContextTokens int
+	MaxTokens     int
+}
+
+type Chunk struct {
+	Text     string
+	Thinking bool
+}
+
+type Provider interface {
+	Chat(ctx context.Context, req Request, onChunk func(Chunk)) error
+
+	Check(ctx context.Context, model string) error
+}

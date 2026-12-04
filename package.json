@@ -1,0 +1,14 @@
+{
+  "name": "ollama-gpt",
+  "private": true,
+  "scripts": {
+    "dev": "concurrently --kill-others --names server,web --prefix-colors yellow,cyan \"npm run dev:server\" \"npm run dev:web\"",
+    "dev:server": "go -C apps/server run ./cmd/server",
+    "dev:web": "npm --prefix apps/web run dev",
+    "install:all": "npm install && npm --prefix apps/web install",
+    "test": "go -C apps/server test ./..."
+  },
+  "devDependencies": {
+    "concurrently": "^10.1.0"
+  }
+}
