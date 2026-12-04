@@ -20,7 +20,7 @@ async function send(path: string, init?: RequestInit): Promise<Response> {
   try {
     res = await fetch(`/api${path}`, {
       ...init,
-      headers: { 'Content-Type': 'application/json', ...init?.headers },
+      headers: init?.body instanceof FormData ? init.headers : { 'Content-Type': 'application/json', ...init?.headers },
     })
   } catch {
     throw new ApiError(UNREACHABLE)

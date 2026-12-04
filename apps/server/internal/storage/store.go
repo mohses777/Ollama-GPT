@@ -32,15 +32,17 @@ type Conversation struct {
 }
 
 type Message struct {
-	ID             int64  `json:"id"`
-	ConversationID int64  `json:"conversation_id"`
-	Role           string `json:"role"`
-	Content        string `json:"content"`
-	Thinking       string `json:"thinking,omitempty"`
-	ThinkingMs     int64  `json:"thinking_ms,omitempty"`
-	Status         string `json:"status"`
-	Model          string `json:"model,omitempty"`
-	CreatedAt      int64  `json:"created_at"`
+	ID             int64        `json:"id"`
+	ConversationID int64        `json:"conversation_id"`
+	Role           string       `json:"role"`
+	Content        string       `json:"content"`
+	Thinking       string       `json:"thinking,omitempty"`
+	ThinkingMs     int64        `json:"thinking_ms,omitempty"`
+	Sources        []Source     `json:"sources,omitempty"`
+	Attachments    []Attachment `json:"attachments,omitempty"`
+	Status         string       `json:"status"`
+	Model          string       `json:"model,omitempty"`
+	CreatedAt      int64        `json:"created_at"`
 }
 
 var migrations = []string{
@@ -66,6 +68,28 @@ var migrations = []string{
 	);`,
 	`ALTER TABLE messages ADD COLUMN thinking TEXT NOT NULL DEFAULT '';
 	ALTER TABLE messages ADD COLUMN thinking_ms INTEGER NOT NULL DEFAULT 0;`,
+	`CREATE TABLE attachments (
+		id              INTEGER PRIMARY KEY AUTOINCREMENT,
+		conversation_id INTEGER REFERENCES conversations(id) ON DELETE CASCADE,
+		message_id      INTEGER REFERENCES messages(id) ON DELETE CASCADE,
+		name            TEXT NOT NULL,
+		kind            TEXT NOT NULL,
+		size            INTEGER NOT NULL,
+		pages           INTEGER NOT NULL DEFAULT 0,
+		status          TEXT NOT NULL,
+		error           TEXT NOT NULL DEFAULT '',
+		created_at      INTEGER NOT NULL
+	);
+	CREATE TABLE chunks (
+		id            INTEGER PRIMARY KEY AUTOINCREMENT,
+		attachment_id INTEGER NOT NULL REFERENCES attachments(id) ON DELETE CASCADE,
+		page          INTEGER NOT NULL,
+		ord           INTEGER NOT NULL,
+		text          TEXT NOT NULL,
+		embedding     BLOB
+	);
+	CREATE INDEX chunks_by_attachment ON chunks(attachment_id, ord);
+	ALTER TABLE messages ADD COLUMN sources TEXT NOT NULL DEFAULT '';`,
 }
 
 type Store struct{ db *sql.DB }
@@ -88,6 +112,10 @@ func Open(dir string) (*Store, error) {
 
 	if _, err := db.Exec(`UPDATE messages SET status = ? WHERE status = ?`,
 		StatusInterrupted, StatusGenerating); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if err := s.DropUnsentAttachments(context.Background()); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -181,7 +209,7 @@ func (s *Store) DeleteConversation(ctx context.Context, id int64) error {
 }
 
 func (s *Store) Messages(ctx context.Context, conversationID int64) ([]Message, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, conversation_id, role, content, thinking, thinking_ms, status, model, created_at
+	rows, err := s.db.QueryContext(ctx, `SELECT id, conversation_id, role, content, thinking, thinking_ms, sources, status, model, created_at
 		FROM messages WHERE conversation_id = ? ORDER BY id`, conversationID)
 	if err != nil {
 		return nil, err
@@ -190,12 +218,25 @@ func (s *Store) Messages(ctx context.Context, conversationID int64) ([]Message, 
 	list := []Message{}
 	for rows.Next() {
 		var m Message
-		if err := rows.Scan(&m.ID, &m.ConversationID, &m.Role, &m.Content, &m.Thinking, &m.ThinkingMs, &m.Status, &m.Model, &m.CreatedAt); err != nil {
+		var sources string
+		if err := rows.Scan(&m.ID, &m.ConversationID, &m.Role, &m.Content, &m.Thinking, &m.ThinkingMs, &sources, &m.Status, &m.Model, &m.CreatedAt); err != nil {
 			return nil, err
 		}
+		m.Sources = parseSources(sources)
 		list = append(list, m)
 	}
-	return list, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	attached, err := s.attachmentsByMessage(ctx, conversationID)
+	if err != nil {
+		return nil, err
+	}
+	for i := range list {
+		list[i].Attachments = attached[list[i].ID]
+	}
+	return list, nil
 }
 
 func (s *Store) AddTurn(ctx context.Context, conversationID int64, content, model, title string) (user, answer Message, err error) {
@@ -273,6 +314,9 @@ func (s *Store) SetSetting(ctx context.Context, key, value string) error {
 
 func (s *Store) DeleteAllConversations(ctx context.Context) error {
 	if _, err := s.db.ExecContext(ctx, `DELETE FROM conversations`); err != nil {
+		return err
+	}
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM attachments`); err != nil {
 		return err
 	}
 	if _, err := s.db.ExecContext(ctx, `DELETE FROM sqlite_sequence WHERE name IN ('conversations', 'messages')`); err != nil {

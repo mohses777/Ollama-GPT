@@ -3,10 +3,12 @@ package chat
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
 
+	"ollama-gpt/internal/docs"
 	"ollama-gpt/internal/llm"
 	"ollama-gpt/internal/storage"
 )
@@ -20,6 +22,8 @@ const (
 	promptBytes = (contextTokens - answerTokens) * 3
 	titleRunes  = 60
 
+	contextBytes = 7000
+
 	systemPrompt = "You are a helpful assistant running privately on the user's computer. " +
 		"Be accurate and concise. If you do not know something, say so."
 )
@@ -28,6 +32,7 @@ var (
 	ErrEmpty   = errors.New("The message is empty.")
 	ErrTooLong = errors.New("The message is too long for the model to read at once.")
 	ErrBusy    = errors.New("This conversation is already waiting for an answer.")
+	ErrAttach  = errors.New("An attached file is not ready, or was already sent.")
 )
 
 type Event struct {
@@ -48,6 +53,9 @@ type (
 	ThinkingData struct {
 		Text string `json:"text"`
 	}
+	SourcesData struct {
+		Sources []storage.Source `json:"sources"`
+	}
 	DoneData struct {
 		MessageID int64  `json:"message_id"`
 		Status    string `json:"status"`
@@ -61,6 +69,7 @@ type (
 type Service struct {
 	store *storage.Store
 	llm   llm.Provider
+	docs  *docs.Service
 	model string
 	slot  chan struct{}
 
@@ -77,6 +86,8 @@ func (s *Service) ActiveModel(ctx context.Context) string {
 	return s.model
 }
 
+func (s *Service) Docs() *docs.Service { return s.docs }
+
 func (s *Service) StopAll() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -86,7 +97,7 @@ func (s *Service) StopAll() {
 }
 
 func NewService(store *storage.Store, provider llm.Provider, model string) *Service {
-	return &Service{store: store, llm: provider, model: model,
+	return &Service{store: store, llm: provider, docs: docs.NewService(store, provider), model: model,
 		slot: make(chan struct{}, 1), active: map[int64]*Turn{}}
 }
 
@@ -95,13 +106,19 @@ type Turn struct {
 	conversation int64
 	user, answer storage.Message
 	model        string
+	attachments  []int64
+	history      []storage.Message
+	sources      []storage.Source
 	prompt       []llm.Message
 	ctx          context.Context
 	cancel       context.CancelFunc
 }
 
-func (s *Service) Start(ctx context.Context, conversationID int64, content string) (*Turn, error) {
+func (s *Service) Start(ctx context.Context, conversationID int64, content string, attachments []int64) (*Turn, error) {
 	content = strings.TrimSpace(content)
+	if content == "" && len(attachments) > 0 {
+		content = "Please read the attached files."
+	}
 	if content == "" {
 		return nil, ErrEmpty
 	}
@@ -109,7 +126,13 @@ func (s *Service) Start(ctx context.Context, conversationID int64, content strin
 		return nil, ErrTooLong
 	}
 
-	t := &Turn{svc: s, conversation: conversationID, model: s.ActiveModel(ctx)}
+	t := &Turn{svc: s, conversation: conversationID, model: s.ActiveModel(ctx), attachments: attachments}
+	for _, id := range attachments {
+		a, err := s.store.Attachment(ctx, id)
+		if err != nil || a.Status != storage.AttachReady || a.MessageID != 0 {
+			return nil, ErrAttach
+		}
+	}
 	t.ctx, t.cancel = context.WithCancel(ctx)
 	s.mu.Lock()
 	if s.active[conversationID] != nil {
@@ -145,7 +168,15 @@ func (t *Turn) save(content string) error {
 	if err != nil {
 		return err
 	}
-	t.prompt = buildPrompt(append(history, user))
+	t.history = append(history, user)
+	if err := s.store.LinkAttachments(t.ctx, t.conversation, user.ID, t.attachments); err != nil {
+		return err
+	}
+	for _, id := range t.attachments {
+		if a, err := s.store.Attachment(t.ctx, id); err == nil {
+			user.Attachments = append(user.Attachments, a)
+		}
+	}
 	s.mu.Lock()
 	t.user, t.answer = user, answer
 	s.mu.Unlock()
@@ -204,6 +235,7 @@ func (t *Turn) generate(text, thinking *strings.Builder, thinkingMs *int64, emit
 		}
 	}
 	defer func() { <-s.slot }()
+	t.prepare(emit)
 
 	stage := "reading"
 	var started time.Time
@@ -238,6 +270,41 @@ func (t *Turn) generate(text, thinking *strings.Builder, thinkingMs *int64, emit
 	})
 }
 
+func (t *Turn) prepare(emit func(Event)) {
+	s := t.svc
+	budget := promptBytes
+	t.sources, _ = s.docs.Retrieve(t.ctx, t.conversation, t.user.Content, contextBytes)
+	if len(t.sources) > 0 {
+		budget -= contextBytes
+		s.store.SetSources(context.WithoutCancel(t.ctx), t.answer.ID, t.sources)
+		emit(Event{"sources", SourcesData{t.sources}})
+	}
+	t.prompt = buildPromptWithBudget(t.history, budget)
+	if len(t.sources) > 0 {
+		last := &t.prompt[len(t.prompt)-1]
+		last.Content = withSources(t.sources, last.Content)
+	}
+}
+
+func withSources(sources []storage.Source, question string) string {
+	var b strings.Builder
+	b.WriteString("Answer using the numbered excerpts from the user's attached files below. ")
+	b.WriteString("Cite the excerpts you use like [1] or [2] right after the claim. ")
+	b.WriteString("If the excerpts do not contain the answer, say so instead of guessing.\n\n")
+	for _, src := range sources {
+		fmt.Fprintf(&b, "[%d] %s", src.N, src.Name)
+		if src.Page > 0 {
+			fmt.Fprintf(&b, " (page %d)", src.Page)
+		}
+		b.WriteString("\n")
+		b.WriteString(src.Text)
+		b.WriteString("\n\n")
+	}
+	b.WriteString("Question: ")
+	b.WriteString(question)
+	return b.String()
+}
+
 func (s *Service) Stop(messageID int64) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -259,10 +326,14 @@ func (s *Service) StopConversation(id int64) {
 }
 
 func buildPrompt(history []storage.Message) []llm.Message {
+	return buildPromptWithBudget(history, promptBytes)
+}
+
+func buildPromptWithBudget(history []storage.Message, budget int) []llm.Message {
 	start, used := len(history), 0
 	for i := len(history) - 1; i >= 0; i-- {
 		used += len(history[i].Content)
-		if used > promptBytes && i < len(history)-1 {
+		if used > budget && i < len(history)-1 {
 			break
 		}
 		start = i

@@ -197,3 +197,33 @@ func (o *Ollama) do(ctx context.Context, method, path string, body []byte) (*htt
 	}
 	return resp, nil
 }
+
+func (o *Ollama) Embed(ctx context.Context, inputs []string) ([][]float32, error) {
+	body, err := json.Marshal(map[string]any{
+		"model":      EmbedModel,
+		"input":      inputs,
+		"truncate":   true,
+		"keep_alive": "5m",
+	})
+	if err != nil {
+		return nil, err
+	}
+	resp, err := o.do(ctx, http.MethodPost, "/api/embed", body)
+	if err != nil {
+		if err != ErrUnavailable && strings.Contains(err.Error(), "not found") {
+			return nil, ErrEmbedMissing
+		}
+		return nil, err
+	}
+	defer resp.Body.Close()
+	var out struct {
+		Embeddings [][]float32 `json:"embeddings"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 256<<20)).Decode(&out); err != nil {
+		return nil, fmt.Errorf("read Ollama embeddings: %w", err)
+	}
+	if len(out.Embeddings) != len(inputs) {
+		return nil, errors.New("Ollama returned the wrong number of embeddings.")
+	}
+	return out.Embeddings, nil
+}

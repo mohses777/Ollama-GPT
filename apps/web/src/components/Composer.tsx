@@ -1,18 +1,25 @@
 import { Plus, Send, Square } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useAttachments } from '../hooks'
+import { ACCEPTED_FILES } from '../services'
+import { formatBytes } from '../lib/format'
 import { Icon } from './Common'
+import { FileChip } from './Files'
 import { ModelPicker, ThinkToggle } from './ModelPicker'
 
 interface ComposerProps {
   busy: boolean
   focusKey: number | null
-  onSend: (text: string) => void
+  onSend: (text: string, attachmentIds: number[]) => void
   onStop: () => void
 }
 
 export function Composer({ busy, focusKey, onSend, onStop }: ComposerProps) {
   const [value, setValue] = useState('')
+  const [dragging, setDragging] = useState(false)
   const field = useRef<HTMLTextAreaElement>(null)
+  const picker = useRef<HTMLInputElement>(null)
+  const files = useAttachments()
 
   useEffect(() => {
     field.current?.focus()
@@ -27,15 +34,45 @@ export function Composer({ busy, focusKey, onSend, onStop }: ComposerProps) {
 
   const submit = () => {
     const text = value.trim()
-    if (!text || busy) return
-    onSend(text)
+    if ((!text && files.readyIds.length === 0) || busy || files.busy) return
+    onSend(text, files.readyIds)
     setValue('')
+    files.clear()
   }
 
   return (
     <div className="shrink-0 px-8 pb-4 pt-2">
       <div className="mx-auto w-full max-w-190">
-        <div className="border border-line-strong bg-input focus-within:border-ink-faint">
+        <div
+          onDragOver={(e) => {
+            if (e.dataTransfer.types.includes('Files')) {
+              e.preventDefault()
+              setDragging(true)
+            }
+          }}
+          onDragLeave={() => setDragging(false)}
+          onDrop={(e) => {
+            e.preventDefault()
+            setDragging(false)
+            void files.add([...e.dataTransfer.files])
+          }}
+          className={`border bg-input focus-within:border-ink-faint ${
+            dragging ? 'border-accent' : 'border-line-strong'
+          }`}
+        >
+          {files.items.length > 0 && (
+            <div className="flex flex-wrap gap-2 px-3 pt-3">
+              {files.items.map((item) => (
+                <FileChip
+                  key={item.key}
+                  name={item.name}
+                  detail={item.error ?? formatBytes(item.size)}
+                  state={item.error ? 'error' : item.attachment?.status === 'ready' ? 'ready' : 'processing'}
+                  onRemove={() => files.remove(item.key)}
+                />
+              ))}
+            </div>
+          )}
           <textarea
             ref={field}
             id="composer"
@@ -54,11 +91,22 @@ export function Composer({ busy, focusKey, onSend, onStop }: ComposerProps) {
           />
           <div className="flex items-center justify-between px-3 pb-3 pt-2">
             <div className="flex min-w-0 items-center gap-2">
+              <input
+                ref={picker}
+                type="file"
+                multiple
+                hidden
+                accept={ACCEPTED_FILES}
+                onChange={(e) => {
+                  void files.add([...(e.target.files ?? [])])
+                  e.target.value = ''
+                }}
+              />
               <button
                 type="button"
-                disabled
-                title="Coming soon"
-                className="flex h-7 items-center gap-1.5 rounded-sm bg-raised-2 px-3 text-[12px] text-ink-faint"
+                onClick={() => picker.current?.click()}
+                title="Attach PDF, Word, text or code files"
+                className="flex h-7 items-center gap-1.5 rounded-sm bg-raised-2 px-3 text-[12px] text-ink-soft hover:text-ink"
               >
                 <Icon as={Plus} size={13} />
                 Attach
@@ -80,9 +128,9 @@ export function Composer({ busy, focusKey, onSend, onStop }: ComposerProps) {
               <button
                 type="button"
                 onClick={submit}
-                disabled={!value.trim()}
+                disabled={(!value.trim() && files.readyIds.length === 0) || files.busy}
                 aria-label="Send message"
-                title="Send message"
+                title={files.busy ? 'Waiting for your files to be read' : 'Send message'}
                 className="grid size-7 place-items-center rounded-sm bg-control text-ink hover:bg-control-hover disabled:text-ink-faint disabled:hover:bg-control"
               >
                 <Icon as={Send} size={14} />

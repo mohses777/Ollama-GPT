@@ -26,6 +26,8 @@ func (f *fake) Check(context.Context, string) error { return nil }
 
 func (f *fake) Models(context.Context) ([]llm.ModelInfo, error) { return nil, nil }
 
+func (f *fake) Embed(context.Context, []string) ([][]float32, error) { return nil, llm.ErrEmbedMissing }
+
 func (f *fake) Chat(ctx context.Context, req llm.Request, on func(llm.Chunk)) error {
 	f.mu.Lock()
 	f.seen = append(f.seen, req.Messages)
@@ -65,7 +67,7 @@ func newService(t *testing.T, f *fake) (*Service, *storage.Store, int64) {
 
 func run(t *testing.T, s *Service, id int64, text string) (events []Event, err error) {
 	t.Helper()
-	turn, err := s.Start(context.Background(), id, text)
+	turn, err := s.Start(context.Background(), id, text, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -112,7 +114,7 @@ func TestModelFailureIsSavedAsError(t *testing.T) {
 func TestStopKeepsPartialAnswer(t *testing.T) {
 	f := &fake{tokens: []string{"part"}, block: make(chan struct{}), started: make(chan struct{}, 1)}
 	s, store, id := newService(t, f)
-	turn, err := s.Start(context.Background(), id, "go")
+	turn, err := s.Start(context.Background(), id, "go", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,8 +147,8 @@ func TestOneAnswerAtATime(t *testing.T) {
 	s, store, first := newService(t, f)
 	second, _ := store.CreateConversation(context.Background(), DefaultTitle)
 
-	t1, _ := s.Start(context.Background(), first, "one")
-	if _, err := s.Start(context.Background(), first, "again"); !errors.Is(err, ErrBusy) {
+	t1, _ := s.Start(context.Background(), first, "one", nil)
+	if _, err := s.Start(context.Background(), first, "again", nil); !errors.Is(err, ErrBusy) {
 		t.Fatalf("same conversation twice: %v", err)
 	}
 	var wg sync.WaitGroup
@@ -154,7 +156,7 @@ func TestOneAnswerAtATime(t *testing.T) {
 	go func() { defer wg.Done(); t1.Run(func(Event) {}) }()
 	<-f.started
 
-	t2, _ := s.Start(context.Background(), second.ID, "two")
+	t2, _ := s.Start(context.Background(), second.ID, "two", nil)
 	var stages []string
 	go func() {
 		defer wg.Done()
@@ -181,13 +183,13 @@ func TestOneAnswerAtATime(t *testing.T) {
 
 func TestValidation(t *testing.T) {
 	s, _, id := newService(t, &fake{})
-	if _, err := s.Start(context.Background(), id, " \n "); !errors.Is(err, ErrEmpty) {
+	if _, err := s.Start(context.Background(), id, " \n ", nil); !errors.Is(err, ErrEmpty) {
 		t.Fatalf("empty: %v", err)
 	}
-	if _, err := s.Start(context.Background(), id, strings.Repeat("x", promptBytes+1)); !errors.Is(err, ErrTooLong) {
+	if _, err := s.Start(context.Background(), id, strings.Repeat("x", promptBytes+1), nil); !errors.Is(err, ErrTooLong) {
 		t.Fatalf("long: %v", err)
 	}
-	if _, err := s.Start(context.Background(), 999, "hi"); !errors.Is(err, storage.ErrNotFound) {
+	if _, err := s.Start(context.Background(), 999, "hi", nil); !errors.Is(err, storage.ErrNotFound) {
 		t.Fatalf("missing conversation: %v", err)
 	}
 

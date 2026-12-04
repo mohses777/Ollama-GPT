@@ -20,6 +20,7 @@ function parseBlock(block: string): StreamEvent | null {
 export async function streamMessage(
   conversationId: number,
   content: string,
+  attachmentIds: number[],
   signal: AbortSignal,
   onEvent: (event: StreamEvent) => void,
 ): Promise<void> {
@@ -28,7 +29,7 @@ export async function streamMessage(
     res = await fetch(`/api/conversations/${conversationId}/messages`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ content }),
+      body: JSON.stringify({ content, attachment_ids: attachmentIds }),
       signal,
     })
   } catch (e) {

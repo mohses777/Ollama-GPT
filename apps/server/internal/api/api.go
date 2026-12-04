@@ -2,6 +2,7 @@ package api
 
 import (
 	"errors"
+	"io"
 	"io/fs"
 	"log"
 	"net"
@@ -15,6 +16,7 @@ import (
 
 	"ollama-gpt/internal/chat"
 	"ollama-gpt/internal/config"
+	"ollama-gpt/internal/docs"
 	"ollama-gpt/internal/llm"
 	"ollama-gpt/internal/storage"
 	"ollama-gpt/internal/version"
@@ -49,6 +51,9 @@ func New(cfg config.Config, store *storage.Store, provider llm.Provider) http.Ha
 	g.POST("/conversations/:id/messages", s.sendMessage)
 	g.DELETE("/conversations", s.deleteAllConversations)
 	g.POST("/messages/:id/stop", s.stopMessage)
+	g.POST("/attachments", s.uploadAttachment)
+	g.GET("/attachments/:id", s.getAttachment)
+	g.DELETE("/attachments/:id", s.deleteAttachment)
 	g.GET("/models", s.listModels)
 	g.PUT("/settings/model", s.setModel)
 	g.GET("/system", s.system)
@@ -72,7 +77,9 @@ func localOnly(c *gin.Context) {
 	}
 	c.Header("X-Content-Type-Options", "nosniff")
 	c.Header("Cache-Control", "no-store")
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxBody)
+	if c.Request.URL.Path != "/api/attachments" {
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxBody)
+	}
 }
 
 func (s *server) health(c *gin.Context) {
@@ -164,12 +171,13 @@ func (s *server) sendMessage(c *gin.Context) {
 		return
 	}
 	var in struct {
-		Content string `json:"content"`
+		Content       string  `json:"content"`
+		AttachmentIDs []int64 `json:"attachment_ids"`
 	}
 	if !bind(c, &in) {
 		return
 	}
-	turn, err := s.chat.Start(c.Request.Context(), id, in.Content)
+	turn, err := s.chat.Start(c.Request.Context(), id, in.Content, in.AttachmentIDs)
 	if err != nil {
 		fail(c, err)
 		return
@@ -179,6 +187,52 @@ func (s *server) sendMessage(c *gin.Context) {
 		c.SSEvent(e.Type, e.Data)
 		c.Writer.Flush()
 	})
+}
+
+func (s *server) uploadAttachment(c *gin.Context) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, docs.MaxFileBytes+(1<<20))
+	file, header, err := c.Request.FormFile("file")
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Choose a file to attach (up to 25 MB)."})
+		return
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, docs.MaxFileBytes+1))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "The file could not be read."})
+		return
+	}
+	attachment, err := s.chat.Docs().Upload(c.Request.Context(), filepath.Base(header.Filename), data)
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	c.JSON(http.StatusAccepted, attachment)
+}
+
+func (s *server) getAttachment(c *gin.Context) {
+	id, ok := idParam(c)
+	if !ok {
+		return
+	}
+	a, err := s.store.Attachment(c.Request.Context(), id)
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, a)
+}
+
+func (s *server) deleteAttachment(c *gin.Context) {
+	id, ok := idParam(c)
+	if !ok {
+		return
+	}
+	if err := s.store.DeleteUnsentAttachment(c.Request.Context(), id); err != nil {
+		fail(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
 }
 
 func (s *server) stopMessage(c *gin.Context) {
@@ -313,6 +367,10 @@ func fail(c *gin.Context, err error) {
 		code, msg = http.StatusBadRequest, err.Error()
 	case errors.Is(err, chat.ErrTooLong):
 		code, msg = http.StatusRequestEntityTooLarge, err.Error()
+	case errors.Is(err, docs.ErrTooBig):
+		code, msg = http.StatusRequestEntityTooLarge, err.Error()
+	case docs.IsUserError(err), errors.Is(err, chat.ErrAttach):
+		code, msg = http.StatusBadRequest, err.Error()
 	case errors.Is(err, chat.ErrBusy):
 		code, msg = http.StatusConflict, err.Error()
 	case errors.Is(err, llm.ErrUnavailable):

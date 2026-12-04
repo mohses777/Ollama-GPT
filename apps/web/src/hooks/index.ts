@@ -1,4 +1,5 @@
 export * from './useActiveConversation'
+export * from './useAttachments'
 export * from './useContextPercent'
 export * from './useConversations'
 export * from './useHealth'

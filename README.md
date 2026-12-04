@@ -2,9 +2,9 @@
 
 A private, ChatGPT-style assistant that runs on your own computer. Chat with a
 local model without sending your conversations to an external AI provider.
-Document questions with page citations are planned next.
+Attach files and ask questions about them, with numbered citations.
 
-**Status: chat, settings and the canvas work. Document questions are not built yet.**
+**Status: chat, file attachments, settings and the canvas work.**
 
 ## Features
 
@@ -15,6 +15,11 @@ Document questions with page citations are planned next.
   These models always think, so it cannot be turned off.
 - Canvas: open any code block in a side panel to copy, download, edit or preview it.
   HTML and SVG previews run in a sandbox with no network access.
+- Attach files (the Attach button, or drag them onto the composer): PDF, Word (`.docx`) and text, code, CSV,
+  JSON or Markdown files, up to 25 MB each. Long files are split into passages and searched with
+  `nomic-embed-text`; the best passages are given to the model and shown as numbered sources under the answer.
+  Without `nomic-embed-text`, a simpler keyword search is used. Only the extracted text is stored, not the file.
+  Scanned PDFs (no text layer) and images are not supported yet.
 - Settings: light, dark or system theme, model choice, data folder and size, and delete all conversations.
 
 ## Requirements
@@ -23,7 +28,7 @@ Document questions with page citations are planned next.
 - Go 1.26+ (to build from source)
 - [Ollama](https://ollama.com) with a chat model: `ollama pull qwen3:4b`
 - Node.js 24+ (for the interface)
-- Optional, for the planned document feature: `ollama pull nomic-embed-text`
+- For file questions on long documents: `ollama pull nomic-embed-text`
 
 A C compiler is **not** needed.
 

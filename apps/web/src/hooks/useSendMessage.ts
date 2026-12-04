@@ -10,7 +10,7 @@ export function useSendMessage() {
   const client = useQueryClient()
 
   const send = useCallback(
-    async (text: string) => {
+    async (text: string, attachmentIds: number[] = []) => {
       const { patchLive, addFailure } = useStreamStore.getState()
       const refreshList = () => client.invalidateQueries({ queryKey: keys.conversations })
 
@@ -28,12 +28,12 @@ export function useSendMessage() {
       const conversationId = id
 
       try {
-        await streamMessage(conversationId, text, new AbortController().signal, (event) => {
+        await streamMessage(conversationId, text, attachmentIds, new AbortController().signal, (event) => {
           switch (event.type) {
             case 'status': {
               const { answer, user_message, stage } = event
               if (answer && user_message) {
-                patchLive(conversationId, () => ({ answerId: answer.id, text: '', thinking: '', stage }))
+                patchLive(conversationId, () => ({ answerId: answer.id, text: '', thinking: '', sources: [], stage }))
                 client.cancelQueries({ queryKey: keys.messages(conversationId) }).then(() => {
                   client.setQueryData<Message[]>(keys.messages(conversationId), (m = []) => [
                     ...m,
@@ -49,6 +49,9 @@ export function useSendMessage() {
             }
             case 'token':
               patchLive(conversationId, (l) => (l ? { ...l, text: l.text + event.text } : l))
+              break
+            case 'sources':
+              patchLive(conversationId, (l) => (l ? { ...l, sources: event.sources } : l))
               break
             case 'thinking':
               patchLive(conversationId, (l) => (l ? { ...l, thinking: l.thinking + event.text } : l))

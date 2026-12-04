@@ -24,6 +24,17 @@ func fakeOllama(t *testing.T, tags, chat string) *Ollama {
 		lastThink = in.Think
 		w.Write([]byte(chat))
 	})
+	mux.HandleFunc("/api/embed", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Input []string `json:"input"`
+		}
+		json.NewDecoder(r.Body).Decode(&in)
+		out := make([][]float32, len(in.Input))
+		for i := range out {
+			out[i] = []float32{float32(i), 1}
+		}
+		json.NewEncoder(w).Encode(map[string]any{"embeddings": out})
+	})
 	mux.HandleFunc("/api/show", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
 			Model string `json:"model"`
@@ -118,6 +129,17 @@ func TestModelsSkipsCloudModels(t *testing.T) {
 		t.Fatalf("models = %+v, %v", models, err)
 	}
 	if _, err := NewOllama("http://127.0.0.1:1").Models(context.Background()); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("unreachable: %v", err)
+	}
+}
+
+func TestEmbed(t *testing.T) {
+	o := fakeOllama(t, tags, "")
+	vectors, err := o.Embed(context.Background(), []string{"a", "b"})
+	if err != nil || len(vectors) != 2 || vectors[1][0] != 1 {
+		t.Fatalf("vectors=%v err=%v", vectors, err)
+	}
+	if _, err := NewOllama("http://127.0.0.1:1").Embed(context.Background(), []string{"a"}); !errors.Is(err, ErrUnavailable) {
 		t.Fatalf("unreachable: %v", err)
 	}
 }

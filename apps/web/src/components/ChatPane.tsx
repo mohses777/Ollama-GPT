@@ -68,7 +68,7 @@ export function ChatPane(pane: PaneProps) {
       <Composer
         busy={live != null}
         focusKey={activeId}
-        onSend={send}
+        onSend={(text, ids) => send(text, ids)}
         onStop={() => activeId != null && stop(activeId)}
       />
     </main>

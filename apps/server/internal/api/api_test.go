@@ -2,12 +2,16 @@ package api
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"ollama-gpt/internal/config"
 	"ollama-gpt/internal/llm"
@@ -27,6 +31,10 @@ func (f fakeLLM) Models(context.Context) ([]llm.ModelInfo, error) {
 		return nil, f.checkErr
 	}
 	return f.models, nil
+}
+
+func (f fakeLLM) Embed(context.Context, []string) ([][]float32, error) {
+	return nil, llm.ErrEmbedMissing
 }
 
 func (f fakeLLM) Chat(_ context.Context, req llm.Request, on func(llm.Chunk)) error {
@@ -257,5 +265,75 @@ func TestSystemInfoAndDeleteAll(t *testing.T) {
 	}
 	if w = do(h, "DELETE", "/api/conversations", "", "Origin", "https://evil.example"); w.Code != 403 {
 		t.Fatalf("delete-all from another site: %d", w.Code)
+	}
+}
+
+func upload(h http.Handler, name, content string) *httptest.ResponseRecorder {
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	part, _ := mw.CreateFormFile("file", name)
+	part.Write([]byte(content))
+	mw.Close()
+	req := httptest.NewRequest(http.MethodPost, "/api/attachments", &body)
+	req.Host = "127.0.0.1:8080"
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestAttachmentUploadAndSend(t *testing.T) {
+	h := setup(t, fakeLLM{})
+	rec := upload(h, "notes.txt", "The launch date is March 3.")
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("upload: %d %s", rec.Code, rec.Body)
+	}
+	var a struct {
+		ID     int64  `json:"id"`
+		Name   string `json:"name"`
+		Status string `json:"status"`
+	}
+	json.Unmarshal(rec.Body.Bytes(), &a)
+	if a.Name != "notes.txt" || a.ID == 0 {
+		t.Fatalf("attachment = %+v", a)
+	}
+	for i := 0; i < 200 && a.Status != "ready"; i++ {
+		time.Sleep(10 * time.Millisecond)
+		json.Unmarshal(do(h, "GET", "/api/attachments/"+strconv.FormatInt(a.ID, 10), "").Body.Bytes(), &a)
+	}
+	if a.Status != "ready" {
+		t.Fatalf("status = %q", a.Status)
+	}
+
+	conv := do(h, "POST", "/api/conversations", "")
+	var c struct{ ID int64 }
+	json.Unmarshal(conv.Body.Bytes(), &c)
+	body := `{"content":"When is the launch?","attachment_ids":[` + strconv.FormatInt(a.ID, 10) + `]}`
+	send := do(h, "POST", "/api/conversations/"+strconv.FormatInt(c.ID, 10)+"/messages", body)
+	if !strings.Contains(send.Body.String(), "event:sources") || !strings.Contains(send.Body.String(), "notes.txt") {
+		t.Fatalf("stream has no sources: %s", send.Body)
+	}
+	got := do(h, "GET", "/api/conversations/"+strconv.FormatInt(c.ID, 10), "")
+	if !strings.Contains(got.Body.String(), `"attachments"`) || !strings.Contains(got.Body.String(), `"sources"`) {
+		t.Fatalf("history lacks attachments or sources: %s", got.Body)
+	}
+	if del := do(h, "DELETE", "/api/attachments/"+strconv.FormatInt(a.ID, 10), ""); del.Code != http.StatusNotFound {
+		t.Fatalf("a sent file must not be removable on its own: %d", del.Code)
+	}
+}
+
+func TestAttachmentUploadProblems(t *testing.T) {
+	h := setup(t, fakeLLM{})
+	for name, want := range map[string]int{"photo.png": 400, "tool.exe": 400, "empty.txt": 400} {
+		content := "x"
+		if name == "empty.txt" {
+			content = ""
+		}
+		if rec := upload(h, name, content); rec.Code != want || !strings.Contains(rec.Body.String(), "error") {
+			t.Errorf("%s: %d %s", name, rec.Code, rec.Body)
+		}
+	}
+	if rec := do(h, "POST", "/api/attachments", "{}"); rec.Code != http.StatusBadRequest {
+		t.Errorf("no file: %d", rec.Code)
 	}
 }

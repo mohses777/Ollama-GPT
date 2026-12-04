@@ -3,6 +3,7 @@ import type { Message, Stage } from '../services'
 import { clock } from '../lib/format'
 import type { Live } from '../stores'
 import { Logo } from './Common'
+import { FileChip, Sources } from './Files'
 import { Reasoning } from './Reasoning'
 import { CopyButton, Markdown } from './Markdown'
 
@@ -32,6 +33,13 @@ const UserMessage = memo(function UserMessage({ message }: { message: Message })
       <div className="max-w-[88%] whitespace-pre-wrap wrap-break-word border border-accent/25 bg-bubble px-4 py-3.5 text-[13px] leading-[1.6]">
         {message.content}
       </div>
+      {message.attachments && message.attachments.length > 0 && (
+        <div className="mt-2 flex max-w-[88%] flex-wrap justify-end gap-1.5">
+          {message.attachments.map((a) => (
+            <FileChip key={a.id} name={a.name} detail={a.pages ? `${a.pages} pages` : undefined} />
+          ))}
+        </div>
+      )}
     </div>
   )
 })
@@ -77,6 +85,8 @@ const AssistantMessage = memo(function AssistantMessage({ message, live, failure
         {!generating && message.status === 'error' && !failure && (
           <p className="mt-3 text-[11px] text-danger">This answer failed</p>
         )}
+
+        <Sources sources={live ? live.sources : (message.sources ?? [])} />
 
         {!generating && text && (
           <div className="mt-3 flex">

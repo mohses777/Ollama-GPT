@@ -1,10 +1,11 @@
 import { create } from 'zustand'
-import type { Stage } from '../services'
+import type { Source, Stage } from '../services'
 
 export interface Live {
   answerId: number
   text: string
   thinking: string
+  sources: Source[]
   stage: Stage
 }
 

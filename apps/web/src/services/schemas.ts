@@ -3,6 +3,23 @@ import { z } from 'zod'
 export const statusSchema = z.enum(['generating', 'complete', 'stopped', 'interrupted', 'error'])
 export const stageSchema = z.enum(['queued', 'reading', 'thinking', 'writing'])
 
+export const attachmentSchema = z.object({
+  id: z.number(),
+  name: z.string(),
+  kind: z.string(),
+  size: z.number(),
+  pages: z.number().optional(),
+  status: z.enum(['processing', 'ready', 'error']),
+  error: z.string().optional(),
+})
+
+export const sourceSchema = z.object({
+  n: z.number(),
+  name: z.string(),
+  page: z.number().optional(),
+  text: z.string(),
+})
+
 export const conversationSchema = z.object({
   id: z.number(),
   title: z.string(),
@@ -19,6 +36,8 @@ export const messageSchema = z.object({
   content: z.string(),
   thinking: z.string().optional(),
   thinking_ms: z.number().optional(),
+  sources: z.array(sourceSchema).optional(),
+  attachments: z.array(attachmentSchema).optional(),
   status: statusSchema,
   model: z.string().optional(),
   created_at: z.number(),
@@ -41,6 +60,7 @@ export const streamEventSchema = z.discriminatedUnion('type', [
   }),
   z.object({ type: z.literal('token'), text: z.string() }),
   z.object({ type: z.literal('thinking'), text: z.string() }),
+  z.object({ type: z.literal('sources'), sources: z.array(sourceSchema) }),
   z.object({ type: z.literal('done'), message_id: z.number(), status: statusSchema }),
   z.object({ type: z.literal('error'), message_id: z.number(), message: z.string() }),
 ])
@@ -60,6 +80,8 @@ export const systemSchema = z.object({
   data_in_onedrive: z.boolean(),
 })
 
+export type Attachment = z.infer<typeof attachmentSchema>
+export type Source = z.infer<typeof sourceSchema>
 export type Status = z.infer<typeof statusSchema>
 export type Stage = z.infer<typeof stageSchema>
 export type Conversation = z.infer<typeof conversationSchema>
