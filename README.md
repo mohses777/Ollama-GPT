@@ -16,7 +16,7 @@ Attach files and ask questions about them, with numbered citations.
 - Canvas: open any code block in a side panel to copy, download, edit or preview it.
   HTML and SVG previews run in a sandbox with no network access.
 - Attach files (the Attach button, or drag them onto the composer): PDF, Word (`.docx`) and text, code, CSV,
-  JSON or Markdown files, up to 25 MB each. Long files are split into passages and searched with
+  JSON or Markdown files, up to 90 MB each. Long files are split into passages and searched with
   `nomic-embed-text`; the best passages are given to the model and shown as numbered sources under the answer.
   Without `nomic-embed-text`, a simpler keyword search is used. Only the extracted text is stored, not the file.
   Scanned PDFs (no text layer) and images are not supported yet.
@@ -54,6 +54,21 @@ After pulling new code, stop `npm run dev` and start it again so the backend rel
 
 The server refuses to start if the listen address or the Ollama address is not
 on your own computer.
+
+## Windows app (one file to share)
+
+```powershell
+npm run build:exe
+```
+
+`npm run desktop` does the same and then opens the app. This builds the web app, bundles it into the Go program and writes `release\OllamaGPT.exe` (about 27 MB) and a zip
+of it. Send someone the zip. They unzip it and double-click `OllamaGPT.exe`: it opens its own window (Edge
+WebView2, already part of Windows 11) and stores everything in `%LOCALAPPDATA%\OllamaGPT`. They still need
+[Ollama](https://ollama.com) installed with a model (`ollama pull qwen3:4b`). Closing the window stops the app.
+
+- Windows shows an "unrecognized app" warning until the exe is code-signed: choose **More info**, then **Run anyway**.
+- If the usual port 8080 is busy, the app picks a free one on its own. Only one copy can run at a time.
+- A log is written to the data folder (`%LOCALAPPDATA%\OllamaGPT`) as `app.log`.
 
 ## Test
 

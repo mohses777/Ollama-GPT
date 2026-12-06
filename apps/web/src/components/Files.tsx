@@ -15,7 +15,7 @@ export function FileChip({ name, detail, state = 'ready', onRemove }: FileChipPr
   return (
     <span
       title={detail ? `${name} - ${detail}` : name}
-      className={`inline-flex h-7 max-w-64 items-center gap-1.5 rounded-sm border px-2 text-[11.5px] ${
+      className={`inline-flex h-7 max-w-80 items-center gap-1.5 rounded-sm border px-2 text-[11.5px] ${
         failed ? 'border-danger/40 bg-danger/10 text-danger' : 'border-line-strong bg-raised-2 text-ink-soft'
       }`}
     >
@@ -26,7 +26,7 @@ export function FileChip({ name, detail, state = 'ready', onRemove }: FileChipPr
       ) : (
         <Icon as={failed ? CircleAlert : FileText} size={12} />
       )}
-      <span className="truncate">{name}</span>
+      <span className="min-w-10 truncate">{name}</span>
       {detail && <span className="shrink-0 text-ink-faint">{detail}</span>}
       {onRemove && (
         <button
@@ -43,9 +43,10 @@ export function FileChip({ name, detail, state = 'ready', onRemove }: FileChipPr
 }
 
 export function citedSources(sources: Source[], answer: string): Source[] {
+  const prose = answer.replace(/```[\s\S]*?(```|$)/g, ' ').replace(/`[^`\n]*`/g, ' ')
   const cited = new Set<number>()
-  for (const group of answer.match(/\[[\d,\s]+\]/g) ?? []) {
-    for (const n of group.match(/\d+/g) ?? []) cited.add(Number(n))
+  for (const m of prose.matchAll(/(^|[^\w\])])\[(\d{1,2})(?:\s*,\s*(\d{1,2}))?\]/g)) {
+    for (const n of [m[2], m[3]]) if (n) cited.add(Number(n))
   }
   return sources.filter((s) => cited.has(s.n))
 }
@@ -64,7 +65,7 @@ export function Sources({ sources }: { sources: Source[] }) {
             type="button"
             aria-expanded={open === s.n}
             onClick={() => setOpen(open === s.n ? null : s.n)}
-            className={`flex h-6.5 max-w-64 items-center gap-1.5 rounded-sm border px-2 text-[11px] ${
+            className={`flex h-6.5 max-w-80 items-center gap-1.5 rounded-sm border px-2 text-[11px] ${
               open === s.n ? 'border-accent text-ink' : 'border-line-strong text-ink-soft hover:text-ink'
             }`}
           >

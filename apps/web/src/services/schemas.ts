@@ -11,6 +11,9 @@ export const attachmentSchema = z.object({
   pages: z.number().optional(),
   status: z.enum(['processing', 'ready', 'error']),
   error: z.string().optional(),
+  done: z.number().optional(),
+  total: z.number().optional(),
+  note: z.string().optional(),
 })
 
 export const sourceSchema = z.object({

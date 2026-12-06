@@ -19,7 +19,11 @@
 /apps/server/bin/
 
 node_modules/
-dist/
+/apps/web/dist/
+/release/
+/apps/server/internal/webui/dist/*
+!/apps/server/internal/webui/dist/README.txt
+/apps/web/vite.test*.config.ts
 .vite/
 
 __pycache__/
@@ -33,3 +37,4 @@ Thumbs.db
 .DS_Store
 PRD.md
 /ui/
+/test-data/

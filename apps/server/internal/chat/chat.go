@@ -273,7 +273,7 @@ func (t *Turn) generate(text, thinking *strings.Builder, thinkingMs *int64, emit
 func (t *Turn) prepare(emit func(Event)) {
 	s := t.svc
 	budget := promptBytes
-	t.sources, _ = s.docs.Retrieve(t.ctx, t.conversation, t.user.Content, contextBytes)
+	t.sources, _ = s.docs.Retrieve(t.ctx, t.conversation, t.user.Content, contextBytes, len(t.attachments) > 0)
 	if len(t.sources) > 0 {
 		budget -= contextBytes
 		s.store.SetSources(context.WithoutCancel(t.ctx), t.answer.ID, t.sources)
@@ -288,10 +288,12 @@ func (t *Turn) prepare(emit func(Event)) {
 
 func withSources(sources []storage.Source, question string) string {
 	var b strings.Builder
-	b.WriteString("The user attached files earlier. Possibly relevant excerpts are numbered below. ")
-	b.WriteString("Use them only if the message below is about those files, and cite what you use like [1] or [2] right after the claim. ")
-	b.WriteString("If the message is not about the files (a greeting, thanks, a general question), ignore the excerpts and reply normally without mentioning them. ")
-	b.WriteString("If it is about the files but the excerpts do not contain the answer, say so instead of guessing.\n\n")
+	b.WriteString("The user attached a file to this chat. Numbered excerpts from it are below; they come from the file, not from the user. ")
+	b.WriteString("If the message says \"this\", \"it\" or \"the data\" without naming anything, it means the attached file. ")
+	b.WriteString("A \"Table summary\" excerpt describes every row of a large table: trust its totals, and say the rest of the table was not shown. ")
+	b.WriteString("Cite what you use like [1] or [2] right after the claim. ")
+	b.WriteString("If the message is a greeting, thanks or a general question unrelated to the file, ignore the excerpts. ")
+	b.WriteString("If the excerpts do not contain the answer, say so instead of guessing.\n\n")
 	for _, src := range sources {
 		fmt.Fprintf(&b, "[%d] %s", src.N, src.Name)
 		if src.Page > 0 {

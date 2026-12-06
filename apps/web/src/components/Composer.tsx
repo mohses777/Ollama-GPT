@@ -7,6 +7,13 @@ import { Icon } from './Common'
 import { FileChip } from './Files'
 import { ModelPicker, ThinkToggle } from './ModelPicker'
 
+function fileDetail(item: { size: number; attachment?: { status: string; done?: number; total?: number; note?: string } }) {
+  const a = item.attachment
+  if (a?.status === 'processing' && a.total) return `Indexing ${(a.done ?? 0).toLocaleString()} / ${a.total.toLocaleString()}`
+  if (a?.note) return `${formatBytes(item.size)} · ${a.note}`
+  return formatBytes(item.size)
+}
+
 interface ComposerProps {
   busy: boolean
   focusKey: number | null
@@ -66,7 +73,7 @@ export function Composer({ busy, focusKey, onSend, onStop }: ComposerProps) {
                 <FileChip
                   key={item.key}
                   name={item.name}
-                  detail={item.error ?? formatBytes(item.size)}
+                  detail={item.error ?? fileDetail(item)}
                   state={item.error ? 'error' : item.attachment?.status === 'ready' ? 'ready' : 'processing'}
                   onRemove={() => files.remove(item.key)}
                 />

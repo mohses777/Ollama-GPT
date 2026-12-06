@@ -8,9 +8,11 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -20,6 +22,7 @@ import (
 	"ollama-gpt/internal/llm"
 	"ollama-gpt/internal/storage"
 	"ollama-gpt/internal/version"
+	"ollama-gpt/internal/webui"
 )
 
 const (
@@ -57,6 +60,9 @@ func New(cfg config.Config, store *storage.Store, provider llm.Provider) http.Ha
 	g.GET("/models", s.listModels)
 	g.PUT("/settings/model", s.setModel)
 	g.GET("/system", s.system)
+	if ui, ok := webui.Files(); ok {
+		r.NoRoute(serveUI(ui))
+	}
 	return r
 }
 
@@ -193,7 +199,7 @@ func (s *server) uploadAttachment(c *gin.Context) {
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, docs.MaxFileBytes+(1<<20))
 	file, header, err := c.Request.FormFile("file")
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Choose a file to attach (up to 25 MB)."})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Choose a file to attach (up to 90 MB)."})
 		return
 	}
 	defer file.Close()
@@ -220,7 +226,7 @@ func (s *server) getAttachment(c *gin.Context) {
 		fail(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, a)
+	c.JSON(http.StatusOK, s.chat.Docs().Describe(a))
 }
 
 func (s *server) deleteAttachment(c *gin.Context) {
@@ -325,7 +331,16 @@ func (s *server) deleteAllConversations(c *gin.Context) {
 func dirSize(dir string) int64 {
 	var total int64
 	filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() {
+			if d.Name() == "webview" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.Name() == "app.log" || d.Name() == "app.ico" {
 			return nil
 		}
 		if info, err := d.Info(); err == nil {
@@ -381,4 +396,47 @@ func fail(c *gin.Context, err error) {
 		log.Printf("%s %s: %v", c.Request.Method, c.FullPath(), err)
 	}
 	c.JSON(code, gin.H{"error": msg})
+}
+
+const uiPolicy = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; " +
+	"img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; frame-src 'self'; " +
+	"object-src 'none'; base-uri 'none'; form-action 'self'"
+
+func serveUI(ui fs.FS) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if c.Request.URL.Path == "/api" || strings.HasPrefix(c.Request.URL.Path, "/api/") {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Not found."})
+			return
+		}
+		if c.Request.Method != http.MethodGet && c.Request.Method != http.MethodHead {
+			c.Status(http.StatusMethodNotAllowed)
+			return
+		}
+		name := strings.TrimPrefix(path.Clean("/"+c.Request.URL.Path), "/")
+		file, err := ui.Open(name)
+		if err == nil {
+			if info, serr := file.Stat(); serr != nil || info.IsDir() {
+				file.Close()
+				err = fs.ErrNotExist
+			}
+		}
+		if err != nil {
+			name = "index.html"
+			if file, err = ui.Open(name); err != nil {
+				c.Status(http.StatusNotFound)
+				return
+			}
+		}
+		defer file.Close()
+		reader, ok := file.(io.ReadSeeker)
+		if !ok {
+			c.Status(http.StatusInternalServerError)
+			return
+		}
+		c.Header("Content-Security-Policy", uiPolicy)
+		if strings.HasPrefix(name, "assets/") {
+			c.Header("Cache-Control", "public, max-age=31536000, immutable")
+		}
+		http.ServeContent(c.Writer, c.Request, name, time.Time{}, reader)
+	}
 }

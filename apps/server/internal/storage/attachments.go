@@ -26,6 +26,10 @@ type Attachment struct {
 	Error     string `json:"error,omitempty"`
 	MessageID int64  `json:"message_id,omitempty"`
 	CreatedAt int64  `json:"created_at"`
+
+	Done  int    `json:"done,omitempty"`
+	Total int    `json:"total,omitempty"`
+	Note  string `json:"note,omitempty"`
 }
 
 type Source struct {

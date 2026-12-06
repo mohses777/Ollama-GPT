@@ -15,6 +15,8 @@ type Config struct {
 	DataDir   string
 	OllamaURL string
 	Model     string
+
+	AddrIsSet bool
 }
 
 func Load() (Config, error) {
@@ -28,6 +30,7 @@ func Load() (Config, error) {
 		OllamaURL: strings.TrimRight(env("WORKSPACE_OLLAMA_URL", "http://127.0.0.1:11434"), "/"),
 		Model:     env("WORKSPACE_MODEL", "qwen3:4b"),
 	}
+	_, c.AddrIsSet = os.LookupEnv("WORKSPACE_ADDR")
 	return c, c.validate()
 }
 

@@ -14,9 +14,9 @@ import (
 )
 
 const (
-	MaxFileBytes = 25 << 20
-	maxPDFPages  = 500
-	maxTextBytes = 20 << 20
+	MaxFileBytes = 90 << 20
+	maxPDFPages  = 2000
+	maxTextBytes = 60 << 20
 )
 
 type Page struct {
@@ -26,7 +26,7 @@ type Page struct {
 
 var (
 	ErrEmptyFile   = errors.New("This file is empty.")
-	ErrTooBig      = errors.New("This file is larger than 25 MB.")
+	ErrTooBig      = errors.New("This file is larger than 90 MB.")
 	ErrNoText      = errors.New("No readable text was found in this file. Scanned documents need OCR, which is not supported yet.")
 	ErrNotText     = errors.New("This file does not look like text.")
 	ErrImage       = errors.New("Images are not supported yet. The current model reads text only.")

@@ -4,7 +4,7 @@ import { request, requestVoid } from './http'
 export const ACCEPTED_FILES =
   '.pdf,.docx,.txt,.md,.markdown,.csv,.tsv,.json,.jsonl,.yaml,.yml,.xml,.html,.htm,.log,.ini,.toml,.sql,.py,.js,.mjs,.ts,.tsx,.jsx,.go,.rs,.java,.c,.h,.cpp,.hpp,.cs,.css,.sh,.ps1,.bat,.rb,.php,.kt,.swift,.r,.tex,.rst'
 
-export const MAX_FILE_BYTES = 25 * 1024 * 1024
+export const MAX_FILE_BYTES = 90 * 1024 * 1024
 
 export function uploadAttachment(file: File) {
   const body = new FormData()

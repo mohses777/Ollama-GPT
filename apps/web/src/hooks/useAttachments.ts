@@ -32,7 +32,7 @@ export function useAttachments() {
       for (const file of files) {
         const key = next.current++
         if (file.size > MAX_FILE_BYTES) {
-          setItems((list) => [...list, { key, name: file.name, size: file.size, error: 'This file is larger than 25 MB.' }])
+          setItems((list) => [...list, { key, name: file.name, size: file.size, error: 'This file is larger than 90 MB.' }])
           continue
         }
         setItems((list) => [...list, { key, name: file.name, size: file.size }])
