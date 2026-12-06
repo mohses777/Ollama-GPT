@@ -11,7 +11,7 @@ import (
 )
 
 const (
-	ProfilePrefix = "Table summary of "
+	ProfilePrefix = "File summary of "
 	profileBytes  = 3200
 	maxDistinct   = 500
 	topValues     = 6

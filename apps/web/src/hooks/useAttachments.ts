@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { MAX_FILE_BYTES, deleteAttachment, getAttachment, uploadAttachment, type Attachment } from '../services'
+import { MAX_FILE_BYTES, deleteAttachment, maxBytesFor, getAttachment, uploadAttachment, type Attachment } from '../services'
 
 export interface Pending {
   key: number
@@ -31,8 +31,8 @@ export function useAttachments() {
     async (files: File[]) => {
       for (const file of files) {
         const key = next.current++
-        if (file.size > MAX_FILE_BYTES) {
-          setItems((list) => [...list, { key, name: file.name, size: file.size, error: 'This file is larger than 90 MB.' }])
+        if (file.size > maxBytesFor(file.name)) {
+          setItems((list) => [...list, { key, name: file.name, size: file.size, error: `This file is larger than ${maxBytesFor(file.name) > MAX_FILE_BYTES ? '1 GB' : '90 MB'}.` }])
           continue
         }
         setItems((list) => [...list, { key, name: file.name, size: file.size }])

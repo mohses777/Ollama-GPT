@@ -196,13 +196,26 @@ func (s *server) sendMessage(c *gin.Context) {
 }
 
 func (s *server) uploadAttachment(c *gin.Context) {
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, docs.MaxFileBytes+(1<<20))
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, docs.MaxSeismicBytes+(1<<20))
 	file, header, err := c.Request.FormFile("file")
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Choose a file to attach (up to 90 MB)."})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Choose a file to attach (up to 90 MB, or 1 GB for SEG-Y)."})
 		return
 	}
 	defer file.Close()
+	if docs.IsSeismic(header.Filename) {
+		attachment, err := s.chat.Docs().UploadSeismic(c.Request.Context(), filepath.Base(header.Filename), file, header.Size)
+		if err != nil {
+			fail(c, err)
+			return
+		}
+		c.JSON(http.StatusAccepted, attachment)
+		return
+	}
+	if header.Size > docs.MaxFileBytes {
+		fail(c, docs.ErrTooBig)
+		return
+	}
 	data, err := io.ReadAll(io.LimitReader(file, docs.MaxFileBytes+1))
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "The file could not be read."})
@@ -382,7 +395,7 @@ func fail(c *gin.Context, err error) {
 		code, msg = http.StatusBadRequest, err.Error()
 	case errors.Is(err, chat.ErrTooLong):
 		code, msg = http.StatusRequestEntityTooLarge, err.Error()
-	case errors.Is(err, docs.ErrTooBig):
+	case errors.Is(err, docs.ErrTooBig), errors.Is(err, docs.ErrTooBigSeismic):
 		code, msg = http.StatusRequestEntityTooLarge, err.Error()
 	case docs.IsUserError(err), errors.Is(err, chat.ErrAttach):
 		code, msg = http.StatusBadRequest, err.Error()

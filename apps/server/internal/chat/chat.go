@@ -290,7 +290,7 @@ func withSources(sources []storage.Source, question string) string {
 	var b strings.Builder
 	b.WriteString("The user attached a file to this chat. Numbered excerpts from it are below; they come from the file, not from the user. ")
 	b.WriteString("If the message says \"this\", \"it\" or \"the data\" without naming anything, it means the attached file. ")
-	b.WriteString("A \"Table summary\" excerpt describes every row of a large table: trust its totals, and say the rest of the table was not shown. ")
+	b.WriteString("A \"File summary\" excerpt describes a whole large file (every row of a table, or the headers and a spread of traces of a seismic file): trust its figures, and say the rest of the file was not shown. ")
 	b.WriteString("Cite what you use like [1] or [2] right after the claim. ")
 	b.WriteString("If the message is a greeting, thanks or a general question unrelated to the file, ignore the excerpts. ")
 	b.WriteString("If the excerpts do not contain the answer, say so instead of guessing.\n\n")

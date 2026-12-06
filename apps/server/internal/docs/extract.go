@@ -32,7 +32,7 @@ var (
 	ErrImage       = errors.New("Images are not supported yet. The current model reads text only.")
 	ErrPDF         = errors.New("This PDF could not be read. It may be damaged or password protected.")
 	ErrDocx        = errors.New("This Word file could not be read.")
-	ErrUnsupported = errors.New("This file type is not supported. Use PDF, Word (.docx), or a text, code, CSV, JSON or Markdown file.")
+	ErrUnsupported = errors.New("This file type is not supported. Use PDF, Word (.docx), SEG-Y (.sgy), or a text, code, CSV, JSON or Markdown file.")
 )
 
 var textExtensions = map[string]bool{
@@ -179,7 +179,7 @@ func docxText(r io.Reader) (string, error) {
 }
 
 func IsUserError(err error) bool {
-	for _, e := range []error{ErrEmptyFile, ErrTooBig, ErrNoText, ErrNotText, ErrImage, ErrPDF, ErrDocx, ErrUnsupported} {
+	for _, e := range []error{ErrEmptyFile, ErrTooBig, ErrTooBigSeismic, ErrSegy, ErrNoText, ErrNotText, ErrImage, ErrPDF, ErrDocx, ErrUnsupported} {
 		if errors.Is(err, e) {
 			return true
 		}

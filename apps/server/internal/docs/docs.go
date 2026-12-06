@@ -2,6 +2,7 @@ package docs
 
 import (
 	"context"
+	"io"
 	"math"
 	"path/filepath"
 	"sort"
@@ -91,6 +92,22 @@ func (s *Service) Upload(ctx context.Context, name string, data []byte) (storage
 	return a, nil
 }
 
+func (s *Service) UploadSeismic(ctx context.Context, name string, r io.ReaderAt, size int64) (storage.Attachment, error) {
+	if size > MaxSeismicBytes {
+		return storage.Attachment{}, ErrTooBigSeismic
+	}
+	summary, err := SegySummary(name, r, size)
+	if err != nil {
+		return storage.Attachment{}, err
+	}
+	a, err := s.store.CreateAttachment(ctx, name, "segy", size)
+	if err != nil {
+		return a, err
+	}
+	go s.ingest(a.ID, 0, []Piece{{Text: summary}}, textEmbedLimit)
+	return a, nil
+}
+
 func (s *Service) ingest(id int64, pages int, pieces []Piece, limit int) {
 	ctx, cancel := context.WithTimeout(context.Background(), embedTimeout)
 	defer cancel()
@@ -164,7 +181,7 @@ const relevanceCutoff = 0.55
 var fileWords = []string{
 	"file", "document", "doc ", "docs", "pdf", "attach", "upload", "spreadsheet", "csv", "excerpt",
 	"the text", "this text", "the report", "the data", "this data", "the table", "the page", "the paper",
-	"summarize", "summarise", "summary of",
+	"summarize", "summarise", "summary of", "seismic", "trace", "segy", "sgy",
 }
 
 func mentionsFiles(query string, chunks []storage.Chunk) bool {
