@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	MaxSeismicBytes = 1 << 30
+	MaxSeismicBytes = 2 << 30
 
 	segyTextBytes   = 3200
 	segyBinaryBytes = 400
@@ -21,7 +21,7 @@ const (
 	traceSamples    = 1500
 )
 
-var ErrTooBigSeismic = errors.New("This file is larger than 1 GB.")
+var ErrTooBigSeismic = errors.New("This file is larger than 2 GB.")
 var ErrSegy = errors.New("This does not look like a SEG-Y file. Its headers could not be read.")
 
 func IsSeismic(name string) bool {
@@ -111,7 +111,6 @@ type traceStats struct {
 	dead                 int
 	traces               int
 }
-
 
 func SegySummary(name string, r io.ReaderAt, size int64) (string, error) {
 	if size < segyTextBytes+segyBinaryBytes+segyTraceHeader {

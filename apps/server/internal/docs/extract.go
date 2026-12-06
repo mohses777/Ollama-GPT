@@ -14,9 +14,10 @@ import (
 )
 
 const (
-	MaxFileBytes = 90 << 20
-	maxPDFPages  = 2000
-	maxTextBytes = 60 << 20
+	MaxFileBytes  = 90 << 20
+	MaxTableBytes = 200 << 20
+	maxPDFPages   = 2000
+	maxTextBytes  = 60 << 20
 )
 
 type Page struct {
@@ -26,7 +27,7 @@ type Page struct {
 
 var (
 	ErrEmptyFile   = errors.New("This file is empty.")
-	ErrTooBig      = errors.New("This file is larger than 90 MB.")
+	ErrTooBig      = errors.New("This file is too large (limits: 90 MB, 200 MB for CSV and TSV, 2 GB for SEG-Y).")
 	ErrNoText      = errors.New("No readable text was found in this file. Scanned documents need OCR, which is not supported yet.")
 	ErrNotText     = errors.New("This file does not look like text.")
 	ErrImage       = errors.New("Images are not supported yet. The current model reads text only.")
@@ -48,11 +49,19 @@ var imageExtensions = map[string]bool{
 	".png": true, ".jpg": true, ".jpeg": true, ".gif": true, ".webp": true, ".bmp": true, ".svgz": true, ".heic": true,
 }
 
+func MaxBytesFor(name string) int {
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".csv", ".tsv":
+		return MaxTableBytes
+	}
+	return MaxFileBytes
+}
+
 func Extract(name string, data []byte) (kind string, pages []Page, err error) {
 	if len(data) == 0 {
 		return "", nil, ErrEmptyFile
 	}
-	if len(data) > MaxFileBytes {
+	if len(data) > MaxBytesFor(name) {
 		return "", nil, ErrTooBig
 	}
 	ext := strings.ToLower(filepath.Ext(name))

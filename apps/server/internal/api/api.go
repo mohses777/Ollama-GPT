@@ -199,7 +199,7 @@ func (s *server) uploadAttachment(c *gin.Context) {
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, docs.MaxSeismicBytes+(1<<20))
 	file, header, err := c.Request.FormFile("file")
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Choose a file to attach (up to 90 MB, or 1 GB for SEG-Y)."})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Choose a file to attach (up to 90 MB, 200 MB for CSV, 2 GB for SEG-Y)."})
 		return
 	}
 	defer file.Close()
@@ -212,11 +212,12 @@ func (s *server) uploadAttachment(c *gin.Context) {
 		c.JSON(http.StatusAccepted, attachment)
 		return
 	}
-	if header.Size > docs.MaxFileBytes {
+	limit := docs.MaxBytesFor(header.Filename)
+	if header.Size > int64(limit) {
 		fail(c, docs.ErrTooBig)
 		return
 	}
-	data, err := io.ReadAll(io.LimitReader(file, docs.MaxFileBytes+1))
+	data, err := io.ReadAll(io.LimitReader(file, int64(limit)+1))
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "The file could not be read."})
 		return

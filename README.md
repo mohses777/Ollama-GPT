@@ -16,7 +16,7 @@ Attach files and ask questions about them, with numbered citations.
 - Canvas: open any code block in a side panel to copy, download, edit or preview it.
   HTML and SVG previews run in a sandbox with no network access.
 - Attach files (the Attach button, or drag them onto the composer): PDF, Word (`.docx`) and text, code, CSV,
-  JSON or Markdown files, up to 90 MB each. Large CSV and TSV files get a summary of every row; SEG-Y seismic files (`.sgy`, up to 1 GB) are summarized from their headers and a spread of traces, without loading the whole file. Long files are split into passages and searched with
+  JSON or Markdown files, up to 90 MB each (200 MB for CSV and TSV). Large CSV and TSV files get a summary of every row; SEG-Y seismic files (`.sgy`, up to 2 GB) are summarized from their headers and a spread of traces, without loading the whole file. Long files are split into passages and searched with
   `nomic-embed-text`; the best passages are given to the model and shown as numbered sources under the answer.
   Without `nomic-embed-text`, a simpler keyword search is used. Only the extracted text is stored, not the file.
   Scanned PDFs (no text layer) and images are not supported yet.
